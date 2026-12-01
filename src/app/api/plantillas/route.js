@@ -104,6 +104,19 @@ export async function PUT(request) {
       db.prepare('UPDATE plantillas SET nombre = ?, descripcion = ?, campos = ?, version = ?, historial_versiones = ? WHERE id = ?')
         .run(nombreRestaurado, descripcionRestaurada, camposRestauradosStr, nextVer, JSON.stringify(historial), id);
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Editar',
+        modulo: 'Plantillas',
+        severidad: 'advertencia',
+        descripcion: `Restauró plantilla "${nombreRestaurado}" a versión v${targetVersion} (generada como v${nextVer})`,
+        registro_afectado: `PLT-${id}`,
+        datos_antes: { version: template.version || 1, nombre: template.nombre },
+        datos_despues: { version: nextVer, restaurada_desde: parseInt(targetVersion), nombre: nombreRestaurado },
+        request
+      });
+
       return NextResponse.json({ message: `Plantilla restaurada exitosamente a la versión v${targetVersion} como nueva versión v${nextVer}`, version: nextVer });
     }
 
@@ -137,6 +150,18 @@ export async function PUT(request) {
 
     db.prepare('UPDATE plantillas SET nombre = ?, descripcion = ?, campos = ?, version = ?, historial_versiones = ? WHERE id = ?')
       .run(updateNombre, updateDesc, camposStr, newVer, JSON.stringify(historial), id);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Plantillas',
+      descripcion: `Actualizó checklist "${updateNombre}" a versión v${newVer}${notaVersion ? ` (${notaVersion})` : ''}`,
+      registro_afectado: `PLT-${id}`,
+      datos_antes: { version: template.version || 1, nombre: template.nombre },
+      datos_despues: { version: newVer, nombre: updateNombre, nota: notaVersion || null },
+      request
+    });
 
     return NextResponse.json({ message: `Checklist guardado exitosamente (Versión v${newVer})`, version: newVer });
   } catch (error) {

@@ -52,6 +52,10 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Host, Puerto y Correo remitente son requeridos.' }, { status: 400 });
     }
 
+    const prevConfigs = Object.fromEntries(
+      db.prepare("SELECT clave, valor FROM configuraciones WHERE clave IN ('smtp_host','smtp_port','smtp_user')").all().map(r => [r.clave, r.valor])
+    );
+
     // Upsert values in the database
     const stmt = db.prepare("INSERT OR REPLACE INTO configuraciones (clave, valor) VALUES (?, ?)");
     stmt.run('smtp_host', smtp_host);
@@ -60,6 +64,19 @@ export async function POST(request) {
     if (smtp_pass !== undefined && smtp_pass !== null) {
       stmt.run('smtp_pass', encrypt(smtp_pass));
     }
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Administración',
+      severidad: 'advertencia',
+      descripcion: `Actualizó la configuración del servidor de correo SMTP (${smtp_host}:${smtp_port})`,
+      registro_afectado: 'CFG-SMTP',
+      datos_antes: prevConfigs,
+      datos_despues: { smtp_host, smtp_port: String(smtp_port), smtp_user, password_actualizado: Boolean(smtp_pass) },
+      request
+    });
 
     return NextResponse.json({ success: true, message: 'Configuración de correo actualizada correctamente.' });
   } catch (error) {

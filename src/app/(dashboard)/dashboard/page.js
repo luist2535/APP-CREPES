@@ -482,6 +482,120 @@ export default function DashboardPage() {
 
       </div>
 
+      {/* ═════════ PULSO TÉCNICO: SISTEMAS, MANTENIMIENTO, SOLICITUDES Y EQUIPOS ═════════ */}
+      {data?.pulsoTecnico && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '14px',
+            marginBottom: '18px'
+          }}
+        >
+          <Link
+            href="/mantenimiento"
+            style={{
+              textDecoration: 'none', background: '#FFFFFF', borderRadius: '14px',
+              border: '1px solid #E5D8CC', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: '14px',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.03)', transition: 'transform 0.15s'
+            }}
+          >
+            <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#ECFEFF', color: '#0E7490', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', flexShrink: 0 }}>
+              💻
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                Tickets Sistemas (ST)
+              </div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '2px' }}>
+                <span style={{ fontSize: '1.45rem', fontWeight: 800, color: '#0F172A' }}>{data.pulsoTecnico.stAbiertos}</span>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: data.pulsoTecnico.stCriticos > 0 ? '#DC2626' : '#059669' }}>
+                  {data.pulsoTecnico.stCriticos > 0 ? `🚨 ${data.pulsoTecnico.stCriticos} alta/crítica` : '✓ Sin críticos'}
+                </span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/mantenimiento"
+            style={{
+              textDecoration: 'none', background: '#FFFFFF', borderRadius: '14px',
+              border: '1px solid #E5D8CC', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: '14px',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.03)'
+            }}
+          >
+            <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#FFF7ED', color: '#C2410C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', flexShrink: 0 }}>
+              🛠️
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                Tickets Mantenimiento (MT)
+              </div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '2px' }}>
+                <span style={{ fontSize: '1.45rem', fontWeight: 800, color: '#0F172A' }}>{data.pulsoTecnico.mtAbiertos}</span>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: data.pulsoTecnico.porAprobar > 0 ? '#4F46E5' : '#64748B' }}>
+                  {data.pulsoTecnico.porAprobar > 0 ? `🔍 ${data.pulsoTecnico.porAprobar} por aprobar` : `${data.pulsoTecnico.enProceso} en proceso`}
+                </span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/solicitudes"
+            style={{
+              textDecoration: 'none', background: '#FFFFFF', borderRadius: '14px',
+              border: '1px solid #E5D8CC', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: '14px',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.03)'
+            }}
+          >
+            <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#FDF4FF', color: '#86198F', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', flexShrink: 0 }}>
+              📨
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                Solicitudes PDV Pendientes
+              </div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '2px' }}>
+                <span style={{ fontSize: '1.45rem', fontWeight: 800, color: '#0F172A' }}>{data.pulsoTecnico.solicitudesPendientes}</span>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: data.pulsoTecnico.solicitudesUrgentes > 0 ? '#DC2626' : '#059669' }}>
+                  {data.pulsoTecnico.solicitudesUrgentes > 0 ? `⚡ ${data.pulsoTecnico.solicitudesUrgentes} urgentes` : 'Al día'}
+                </span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/equipos"
+            style={{
+              textDecoration: 'none', background: '#FFFFFF', borderRadius: '14px',
+              border: '1px solid #E5D8CC', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: '14px',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.03)'
+            }}
+          >
+            <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#FFFBEB', color: '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', flexShrink: 0 }}>
+              📷
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                Mantenimiento Equipos
+              </div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '2px' }}>
+                <span style={{ fontSize: '1.45rem', fontWeight: 800, color: data.pulsoTecnico.equiposVencidos > 0 ? '#B91C1C' : '#0F172A' }}>
+                  {data.pulsoTecnico.equiposVencidos}
+                </span>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#92400E' }}>
+                  vencidos · {data.pulsoTecnico.equiposProximos7d} próx. 7d
+                </span>
+              </div>
+            </div>
+          </Link>
+        </div>
+      )}
+
       {/* ═════════ ROW 2: ESTADO DE PDV + AGENDA ═════════ */}
       <div className={styles.rowTwo}>
 

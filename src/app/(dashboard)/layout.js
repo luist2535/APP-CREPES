@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
 
 // =============================================
 // CONFIGURACIÓN DE TIMEOUT POR INACTIVIDAD
@@ -18,6 +19,23 @@ export default function DashboardLayout({ children }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
+  const [allNotifications, setAllNotifications] = useState([]);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const [notifDrawerFilter, setNotifDrawerFilter] = useState('todas');
+
+  // Buscador Global Spotlight (Ctrl + K)
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [spotlightQuery, setSpotlightQuery] = useState('');
+  const [spotlightResults, setSpotlightResults] = useState([]);
+  const [spotlightLoading, setSpotlightLoading] = useState(false);
+  const spotlightInputRef = useRef(null);
+
+  // Modal Cambiar mi Contraseña
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [pwLoading, setPwLoading] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwSuccess, setPwSuccess] = useState('');
   const [showSessionWarning, setShowSessionWarning] = useState(false);
   const [sessionCountdown, setSessionCountdown] = useState(0);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -27,6 +45,18 @@ export default function DashboardLayout({ children }) {
   const [avatarError, setAvatarError] = useState('');
   const [avatarSuccess, setAvatarSuccess] = useState('');
   const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
+
+  // Estados de Firma Digital del Usuario (PNG transparente / Dibujo)
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [sigTab, setSigTab] = useState('png'); // 'png' | 'draw'
+  const [sigPreview, setSigPreview] = useState('');
+  const [sigCleanBg, setSigCleanBg] = useState(true);
+  const [isDraggingSig, setIsDraggingSig] = useState(false);
+  const [savingSig, setSavingSig] = useState(false);
+  const [sigError, setSigError] = useState('');
+  const [sigSuccess, setSigSuccess] = useState('');
+  const sigCanvasRef = useRef(null);
+  const isDrawingSigRef = useRef(false);
   const [currentSearch, setCurrentSearch] = useState('');
   const [activeSidebarItem, setActiveSidebarItem] = useState('');
   const fileInputRef = useRef(null);
@@ -162,6 +192,154 @@ export default function DashboardLayout({ children }) {
     }
   };
 
+  // --- Handlers de Configuración de Firma Digital del Usuario ---
+  const openSignatureSettings = () => {
+    setSigError('');
+    setSigSuccess('');
+    setSigPreview(user?.firma || '');
+    setSigTab('png');
+    setSignatureModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (signatureModalOpen && sigTab === 'draw' && sigCanvasRef.current) {
+      const canvas = sigCanvasRef.current;
+      const dpr = window.devicePixelRatio || 2;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = (rect.width || 420) * dpr;
+      canvas.height = (rect.height || 180) * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#1E293B';
+    }
+  }, [signatureModalOpen, sigTab]);
+
+  const getSigCoords = (e) => {
+    const canvas = sigCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches?.[0];
+    const clientX = touch ? touch.clientX : e.clientX;
+    const clientY = touch ? touch.clientY : e.clientY;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+
+  const startSigDraw = (e) => {
+    if (!sigCanvasRef.current) return;
+    isDrawingSigRef.current = true;
+    const ctx = sigCanvasRef.current.getContext('2d');
+    const { x, y } = getSigCoords(e);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const moveSigDraw = (e) => {
+    if (!isDrawingSigRef.current || !sigCanvasRef.current) return;
+    if (e.cancelable) e.preventDefault();
+    const ctx = sigCanvasRef.current.getContext('2d');
+    const { x, y } = getSigCoords(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const stopSigDraw = () => {
+    isDrawingSigRef.current = false;
+  };
+
+  const clearSigCanvas = () => {
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const handleSigFileProcess = async (file) => {
+    if (!file) return;
+    setSigError('');
+    setSigSuccess('');
+    try {
+      const pngDataUrl = await processSignatureImageFile(file, { removeWhiteBg: sigCleanBg });
+      setSigPreview(pngDataUrl);
+    } catch (err) {
+      setSigError(err.message || 'No se pudo procesar la imagen de firma.');
+    }
+  };
+
+  const handleSaveUserSignature = async () => {
+    setSigError('');
+    setSigSuccess('');
+    let finalDataUrl = sigPreview;
+
+    if (sigTab === 'draw') {
+      const trimmed = trimSignatureCanvas(sigCanvasRef.current, 10);
+      if (!trimmed) {
+        setSigError('Por favor dibuja tu firma en el recuadro antes de guardar.');
+        return;
+      }
+      finalDataUrl = trimmed;
+    }
+
+    if (!finalDataUrl) {
+      setSigError('Por favor selecciona un archivo PNG o dibuja tu firma primero.');
+      return;
+    }
+
+    setSavingSig(true);
+    try {
+      const res = await fetch('/api/auth/firma', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firma: finalDataUrl })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al guardar la firma');
+
+      const updatedUser = { ...user, firma: finalDataUrl };
+      setUser(updatedUser);
+      setSigPreview(finalDataUrl);
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      window.dispatchEvent(new CustomEvent('user-updated', { detail: updatedUser }));
+      window.dispatchEvent(new CustomEvent('signature-updated', { detail: finalDataUrl }));
+
+      setSigSuccess('¡Firma digital PNG guardada como predeterminada!');
+      setTimeout(() => {
+        setSignatureModalOpen(false);
+        setSigSuccess('');
+      }, 900);
+    } catch (err) {
+      setSigError(err.message || 'Error al guardar firma');
+    } finally {
+      setSavingSig(false);
+    }
+  };
+
+  const handleRemoveUserSignature = async () => {
+    if (!confirm('¿Deseas eliminar tu firma digital guardada?')) return;
+    setSavingSig(true);
+    setSigError('');
+    try {
+      const res = await fetch('/api/auth/firma', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firma: null })
+      });
+      if (!res.ok) throw new Error('No se pudo eliminar la firma');
+      const updatedUser = { ...user, firma: null };
+      setUser(updatedUser);
+      setSigPreview('');
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      window.dispatchEvent(new CustomEvent('user-updated', { detail: updatedUser }));
+      window.dispatchEvent(new CustomEvent('signature-updated', { detail: null }));
+      setSigSuccess('Firma eliminada de tu perfil.');
+    } catch (err) {
+      setSigError(err.message);
+    } finally {
+      setSavingSig(false);
+    }
+  };
+
   // Refs para los timers de inactividad
   const inactivityTimerRef = useRef(null);
   const warningTimerRef = useRef(null);
@@ -281,6 +459,7 @@ export default function DashboardLayout({ children }) {
                   const saved = JSON.parse(localStorage.getItem(readKey) || '[]');
                   if (Array.isArray(saved)) readSet = new Set(saved);
                 } catch (e) {}
+                setAllNotifications(list.map(n => ({ ...n, isRead: readSet.has(String(n.id || n.created_at)) })));
                 const unread = list.filter(n => !readSet.has(String(n.id || n.created_at)));
                 setNotifications(unread);
               })
@@ -312,13 +491,105 @@ export default function DashboardLayout({ children }) {
     const handleOpenAvatarModal = () => {
       setAvatarModalOpen(true);
     };
+    const handleOpenSigModal = () => {
+      setSignatureModalOpen(true);
+    };
     window.addEventListener('user-updated', handleUserUpdated);
     window.addEventListener('open-avatar-modal', handleOpenAvatarModal);
+    window.addEventListener('open-signature-modal', handleOpenSigModal);
+
+    const handleGlobalKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSpotlightOpen(prev => !prev);
+      } else if (e.key === 'Escape') {
+        setSpotlightOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+
     return () => {
       window.removeEventListener('user-updated', handleUserUpdated);
       window.removeEventListener('open-avatar-modal', handleOpenAvatarModal);
+      window.removeEventListener('open-signature-modal', handleOpenSigModal);
+      window.removeEventListener('keydown', handleGlobalKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (spotlightOpen) {
+      setTimeout(() => spotlightInputRef.current?.focus(), 60);
+    } else {
+      setSpotlightQuery('');
+      setSpotlightResults([]);
+    }
+  }, [spotlightOpen]);
+
+  useEffect(() => {
+    const q = spotlightQuery.trim();
+    if (q.length < 2) {
+      setSpotlightResults([]);
+      setSpotlightLoading(false);
+      return;
+    }
+    setSpotlightLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/global-search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        setSpotlightResults(data.results || []);
+      } catch {
+        setSpotlightResults([]);
+      } finally {
+        setSpotlightLoading(false);
+      }
+    }, 220);
+    return () => clearTimeout(t);
+  }, [spotlightQuery]);
+
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    setPwSuccess('');
+    if (pwForm.newPassword !== pwForm.confirmPassword) {
+      setPwError('La nueva contraseña y su confirmación no coinciden.');
+      return;
+    }
+    setPwLoading(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword: pwForm.currentPassword,
+          newPassword: pwForm.newPassword
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo cambiar la contraseña');
+      setPwSuccess(data.message || 'Contraseña actualizada.');
+      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setTimeout(() => {
+        setPasswordModalOpen(false);
+        setPwSuccess('');
+      }, 1100);
+    } catch (err) {
+      setPwError(err.message);
+    } finally {
+      setPwLoading(false);
+    }
+  };
+
+  const markAllNotificationsRead = () => {
+    try {
+      const readKey = `crepes_notifs_read_ids_${user?.id || user?.email || 'user'}`;
+      const prev = JSON.parse(localStorage.getItem(readKey) || '[]');
+      const nextIds = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...allNotifications.map(n => String(n.id || n.created_at))]));
+      localStorage.setItem(readKey, JSON.stringify(nextIds.slice(-250)));
+    } catch (e) {}
+    setNotifications([]);
+    setAllNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+  };
 
   if (loading) {
     return (
@@ -412,8 +683,8 @@ export default function DashboardLayout({ children }) {
         // Admin, Jefe Mantenimiento (4), Aux Mantenimiento (12), Jefe Sistemas (9), Aux Sistemas (16), Coordinador (2), Calidad roles
         return [1, 2, 3, 4, 5, 6, 9, 12, 16].includes(rol);
       case '/auditoria':
-        // Módulo de auditoría (logs), accesible únicamente para Administradores
-        return rol === 1;
+        // Módulo de Bitácora Sistema: accesible para Administradores (1) y Jefe de Sistemas (9), o vía permisos personalizados
+        return [1, 9].includes(rol);
       case '/calidad-bpm':
         // Módulo BPM Calidad: Admin (1), Supervisor Calidad (5), Auxiliar Calidad (13), Coordinador (2)
         return [1, 2, 5, 13].includes(rol);
@@ -836,6 +1107,24 @@ export default function DashboardLayout({ children }) {
           </div>
 
           <div className="header-actions">
+            {/* Botón Buscador Global Ctrl + K (Desktop) */}
+            <button
+              type="button"
+              onClick={() => setSpotlightOpen(true)}
+              className="desktop-only-header"
+              style={{
+                display: 'flex', alignItems: 'center', gap: '10px',
+                background: '#FAF6F0', border: '1px solid #E5D8CC', borderRadius: '10px',
+                padding: '7px 12px', cursor: 'pointer', color: '#6B5B52', fontSize: '0.78rem',
+                fontWeight: 600, marginRight: '8px', transition: 'all 0.15s'
+              }}
+              title="Búsqueda rápida en todo el sistema (Ctrl + K)"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span>Buscar ticket, equipo, PDV...</span>
+              <kbd style={{ background: '#fff', border: '1px solid #D1C7BD', borderRadius: '5px', padding: '1px 6px', fontSize: '0.66rem', fontWeight: 800, color: '#3D2314' }}>Ctrl K</kbd>
+            </button>
+
             {pathname !== '/dashboard' && (
               <div className="header-logo-container desktop-only-header" style={{ marginRight: '15px', display: 'flex', alignItems: 'center' }}>
                 <img src="/logo_crepes_waffles.svg" alt="Crepes & Waffles" style={{ height: '26px', width: 'auto', objectFit: 'contain' }} />
@@ -945,10 +1234,10 @@ export default function DashboardLayout({ children }) {
                           minHeight: '44px', width: '100%'
                         }}
                         className="touch-target-min"
-                        onClick={() => {/* navigate to notifications page */ }}
+                        onClick={() => { setNotifMenuOpen(false); setNotifDrawerOpen(true); }}
                         aria-label="Ver todas las notificaciones"
                       >
-                        Ver todas las notificaciones
+                        Ver centro de notificaciones ({allNotifications.length}) →
                       </button>
                     </div>
                   </div>
@@ -1019,6 +1308,46 @@ export default function DashboardLayout({ children }) {
                         Cambiar foto de perfil
                       </button>
                       <button
+                        onClick={() => { setProfileMenuOpen(false); openSignatureSettings(); }}
+                        style={{
+                          width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                          padding: '10px 12px', border: 'none', background: 'transparent',
+                          borderRadius: '8px', cursor: 'pointer', color: '#2C1810',
+                          fontSize: '0.82rem', fontWeight: 600, textAlign: 'left',
+                          transition: 'background 0.15s', marginBottom: '4px',
+                          minHeight: '44px'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.background = '#F5ECE5'}
+                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                        className="touch-target-min"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                        </svg>
+                        Mi firma digital (PNG)
+                      </button>
+                      <button
+                        onClick={() => { setProfileMenuOpen(false); setPwError(''); setPwSuccess(''); setPasswordModalOpen(true); }}
+                        style={{
+                          width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                          padding: '10px 12px', border: 'none', background: 'transparent',
+                          borderRadius: '8px', cursor: 'pointer', color: '#2C1810',
+                          fontSize: '0.82rem', fontWeight: 600, textAlign: 'left',
+                          transition: 'background 0.15s', marginBottom: '4px',
+                          minHeight: '44px'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.background = '#F5ECE5'}
+                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                        className="touch-target-min"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                        Cambiar contraseña
+                      </button>
+                      <button
                         onClick={() => { setProfileMenuOpen(false); handleLogout(); }}
                         style={{
                           width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
@@ -1045,8 +1374,16 @@ export default function DashboardLayout({ children }) {
               )}
             </div>
 
-            {/* Mobile Right Icons (Bell + Profile) */}
-            <div className="mobile-only-right-actions" style={{ display: 'none', alignItems: 'center', gap: '8px', position: 'relative' }}>
+            {/* Mobile Right Icons (Search + Bell + Profile) */}
+            <div className="mobile-only-right-actions" style={{ display: 'none', alignItems: 'center', gap: '4px', position: 'relative' }}>
+              <button
+                type="button"
+                style={{ cursor: 'pointer', background: 'none', border: 'none', padding: '8px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '40px', minHeight: '40px' }}
+                onClick={() => setSpotlightOpen(true)}
+                aria-label="Buscador global"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.3"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </button>
               <button
                 style={{ position: 'relative', cursor: 'pointer', background: 'none', border: 'none', padding: '8px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '44px', minHeight: '44px' }}
                 onClick={() => { setNotifMenuOpen(prev => !prev); setProfileMenuOpen(false); }}
@@ -1143,10 +1480,10 @@ export default function DashboardLayout({ children }) {
                           minHeight: '44px', width: '100%'
                         }}
                         className="touch-target-min"
-                        onClick={() => {/* navigate to notifications page */ }}
+                        onClick={() => { setNotifMenuOpen(false); setNotifDrawerOpen(true); }}
                         aria-label="Ver todas las notificaciones"
                       >
-                        Ver todas las notificaciones
+                        Ver centro de notificaciones ({allNotifications.length}) →
                       </button>
                     </div>
                   </div>
@@ -1206,6 +1543,42 @@ export default function DashboardLayout({ children }) {
                             <circle cx="12" cy="13" r="4" />
                           </svg>
                           Cambiar foto
+                        </button>
+                        <button
+                          onClick={() => { setProfileMenuOpen(false); openSignatureSettings(); }}
+                          style={{
+                            width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                            padding: '10px 12px', border: 'none', background: 'transparent',
+                            borderRadius: '8px', cursor: 'pointer', color: '#2C1810',
+                            fontSize: '0.82rem', fontWeight: 600, textAlign: 'left',
+                            marginBottom: '4px',
+                            minHeight: '44px'
+                          }}
+                          className="touch-target-min"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                          </svg>
+                          Mi firma digital
+                        </button>
+                        <button
+                          onClick={() => { setProfileMenuOpen(false); setPwError(''); setPwSuccess(''); setPasswordModalOpen(true); }}
+                          style={{
+                            width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                            padding: '10px 12px', border: 'none', background: 'transparent',
+                            borderRadius: '8px', cursor: 'pointer', color: '#2C1810',
+                            fontSize: '0.82rem', fontWeight: 600, textAlign: 'left',
+                            marginBottom: '4px',
+                            minHeight: '44px'
+                          }}
+                          className="touch-target-min"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                          </svg>
+                          Cambiar contraseña
                         </button>
                         <button
                           onClick={() => { setProfileMenuOpen(false); handleLogout(); }}
@@ -1765,6 +2138,493 @@ export default function DashboardLayout({ children }) {
               >
                 {uploadingAvatar ? '⏳ Guardando...' : '💾 Guardar Foto'}
               </button>
+            </div>
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #F0EAE1' }}>
+              <button
+                type="button"
+                onClick={() => { setAvatarModalOpen(false); openSignatureSettings(); }}
+                style={{ background: '#FAF6F0', border: '1px solid #E5D8CC', color: '#3D2314', width: '100%', padding: '9px', borderRadius: '9px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                ✒️ Configurar mi Firma Digital (PNG transparente / Dibujo) →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Configuración de Firma Digital del Usuario (PNG Transparente o Dibujo) */}
+      {signatureModalOpen && (
+        <div className="inactivity-modal-overlay" style={{ zIndex: 10002 }} onClick={() => setSignatureModalOpen(false)}>
+          <div
+            className="inactivity-modal"
+            style={{ maxWidth: '500px', textAlign: 'left', padding: '24px 26px', borderRadius: '18px' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid #F0EAE1', paddingBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#2C1810', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  ✒️ Mi Firma Digital Predeterminada
+                </h3>
+                <p style={{ margin: '3px 0 0', fontSize: '0.75rem', color: '#6B5B52' }}>
+                  Quedará lista para firmar Actas, Visitas y Tickets MT/ST en un clic.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignatureModalOpen(false)}
+                style={{ background: 'transparent', border: 'none', fontSize: '1.3rem', cursor: 'pointer', color: '#9CA3AF', padding: '4px 8px' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Selector de modo: Subir PNG o Dibujar */}
+            <div style={{ display: 'flex', gap: '8px', background: '#FAF6F0', padding: '5px', borderRadius: '10px', marginBottom: '16px', border: '1px solid #E5D8CC' }}>
+              <button
+                type="button"
+                onClick={() => { setSigTab('png'); setSigError(''); }}
+                style={{
+                  flex: 1, padding: '8px 12px', borderRadius: '8px', border: 'none', cursor: 'pointer',
+                  fontSize: '0.82rem', fontWeight: 700,
+                  background: sigTab === 'png' ? '#3D2314' : 'transparent',
+                  color: sigTab === 'png' ? '#FFFFFF' : '#4A2518'
+                }}
+              >
+                📁 Subir PNG / Transparente
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSigTab('draw'); setSigError(''); }}
+                style={{
+                  flex: 1, padding: '8px 12px', borderRadius: '8px', border: 'none', cursor: 'pointer',
+                  fontSize: '0.82rem', fontWeight: 700,
+                  background: sigTab === 'draw' ? '#3D2314' : 'transparent',
+                  color: sigTab === 'draw' ? '#FFFFFF' : '#4A2518'
+                }}
+              >
+                ✍️ Dibujar en Pantalla
+              </button>
+            </div>
+
+            {sigTab === 'png' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div
+                  onDragOver={(e) => { e.preventDefault(); setIsDraggingSig(true); }}
+                  onDragLeave={() => setIsDraggingSig(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingSig(false);
+                    const f = e.dataTransfer?.files?.[0];
+                    if (f) handleSigFileProcess(f);
+                  }}
+                  onClick={() => document.getElementById('user-sig-png-input')?.click()}
+                  style={{
+                    minHeight: '145px',
+                    borderRadius: '12px',
+                    border: isDraggingSig ? '2.5px dashed #16A34A' : '2px dashed #6B3A2A',
+                    background: 'repeating-conic-gradient(#F1F5F9 0% 25%, #FFFFFF 0% 50%) 50% / 18px 18px',
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    padding: '16px', cursor: 'pointer', textAlign: 'center', gap: '8px'
+                  }}
+                >
+                  {sigPreview ? (
+                    <>
+                      <img src={sigPreview} alt="Vista previa de firma" style={{ maxHeight: '95px', maxWidth: '100%', objectFit: 'contain' }} />
+                      <span style={{ fontSize: '0.73rem', color: '#059669', fontWeight: 700, background: '#ECFDF5', padding: '2px 10px', borderRadius: '999px', border: '1px solid #A7F3D0' }}>
+                        ✓ Firma con fondo transparente lista (clic para reemplazar)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: '2rem' }}>✒️</span>
+                      <strong style={{ fontSize: '0.86rem', color: '#2C1810' }}>
+                        Haz clic o arrastra aquí tu firma en PNG transparente
+                      </strong>
+                      <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                        También admite WEBP o JPG sobre papel blanco (se limpiará el fondo automáticamente)
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <input
+                  id="user-sig-png-input"
+                  type="file"
+                  accept="image/png,image/webp,image/jpeg"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleSigFileProcess(f);
+                    e.target.value = '';
+                  }}
+                />
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.78rem', color: '#374151', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={sigCleanBg}
+                      onChange={e => setSigCleanBg(e.target.checked)}
+                      style={{ accentColor: '#3D2314' }}
+                    />
+                    Quitar fondo blanco automáticamente
+                  </label>
+
+                  {user?.firma && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveUserSignature}
+                      disabled={savingSig}
+                      style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      🗑️ Eliminar firma guardada
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ border: '2px dashed #6B3A2A', borderRadius: '12px', background: '#FFFFFF', height: '185px', overflow: 'hidden' }}>
+                  <canvas
+                    ref={sigCanvasRef}
+                    onMouseDown={startSigDraw}
+                    onMouseMove={moveSigDraw}
+                    onMouseUp={stopSigDraw}
+                    onMouseLeave={stopSigDraw}
+                    onTouchStart={startSigDraw}
+                    onTouchMove={moveSigDraw}
+                    onTouchEnd={stopSigDraw}
+                    style={{ width: '100%', height: '100%', cursor: 'crosshair', touchAction: 'none' }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.75rem', color: '#64748B' }}>Se guardará recortada en formato PNG transparente.</span>
+                  <button
+                    type="button"
+                    onClick={clearSigCanvas}
+                    style={{ padding: '5px 12px', borderRadius: '7px', border: '1px solid #D1D5DB', background: '#F9FAFB', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    🧹 Limpiar trazo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {sigError && (
+              <div style={{ color: '#DC2626', fontSize: '0.8rem', marginTop: '12px', background: '#FEF2F2', padding: '8px 12px', borderRadius: '8px', border: '1px solid #FCA5A5' }}>
+                ⚠️ {sigError}
+              </div>
+            )}
+            {sigSuccess && (
+              <div style={{ color: '#16A34A', fontSize: '0.8rem', marginTop: '12px', background: '#F0FDF4', padding: '8px 12px', borderRadius: '8px', border: '1px solid #86EFAC', fontWeight: 700 }}>
+                ✅ {sigSuccess}
+              </div>
+            )}
+
+            <div className="inactivity-modal-actions" style={{ gap: '10px', marginTop: '18px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setSignatureModalOpen(false)}
+                disabled={savingSig}
+                style={{ flex: 1 }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleSaveUserSignature}
+                disabled={savingSig}
+                style={{ flex: 1.3 }}
+              >
+                {savingSig ? '⏳ Guardando...' : '💾 Guardar como mi Firma'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ MODAL BUSCADOR GLOBAL SPOTLIGHT (CTRL + K) ══ */}
+      {spotlightOpen && (
+        <div
+          className="inactivity-modal-overlay"
+          style={{ zIndex: 10005, alignItems: 'flex-start', paddingTop: '8vh' }}
+          onClick={() => setSpotlightOpen(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: '#fff', width: '100%', maxWidth: '600px', borderRadius: '18px',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.35)', overflow: 'hidden', border: '1px solid #E5D8CC'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 18px', borderBottom: '1px solid #E5D8CC', background: '#FAF6F0' }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3D2314" strokeWidth="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input
+                ref={spotlightInputRef}
+                type="text"
+                value={spotlightQuery}
+                onChange={e => setSpotlightQuery(e.target.value)}
+                placeholder="Escribe un código (ST-1010, MT-1002, EQ-01, TK-00012), nombre de PDV o usuario..."
+                style={{
+                  flex: 1, border: 'none', background: 'transparent', outline: 'none',
+                  fontSize: '0.95rem', color: '#2C1810', fontWeight: 600
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setSpotlightOpen(false)}
+                style={{ border: '1px solid #D1C7BD', background: '#fff', borderRadius: '6px', padding: '3px 8px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', color: '#6B5B52' }}
+              >
+                ESC
+              </button>
+            </div>
+
+            <div style={{ maxHeight: '390px', overflowY: 'auto', padding: '10px' }}>
+              {spotlightQuery.trim().length < 2 ? (
+                <div style={{ padding: '12px' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', marginBottom: '8px' }}>
+                    Accesos rápidos
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '8px' }}>
+                    {[
+                      { label: '🛠️ Tickets MT / ST', path: '/mantenimiento' },
+                      { label: '📷 Escanear Equipo', path: '/equipos' },
+                      { label: '📨 Solicitudes Soporte', path: '/solicitudes' },
+                      { label: '📅 Calendario', path: '/calendario' },
+                      { label: '📋 Modo Visita', path: '/visitas' },
+                      { label: '🛡️ Bitácora Sistema', path: '/auditoria' },
+                    ].filter(it => hasAccess(it.path)).map(it => (
+                      <button
+                        key={it.path}
+                        type="button"
+                        onClick={() => { setSpotlightOpen(false); router.push(it.path); }}
+                        style={{
+                          padding: '10px 12px', borderRadius: '10px', border: '1px solid #E5D8CC',
+                          background: '#FDFBF9', color: '#2C1810', fontSize: '0.82rem', fontWeight: 700,
+                          textAlign: 'left', cursor: 'pointer'
+                        }}
+                      >
+                        {it.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : spotlightLoading ? (
+                <div style={{ padding: '30px', textAlign: 'center', color: '#6B5B52', fontSize: '0.85rem' }}>
+                  ⏳ Buscando en el sistema...
+                </div>
+              ) : spotlightResults.length === 0 ? (
+                <div style={{ padding: '30px', textAlign: 'center', color: '#94A3B8', fontSize: '0.85rem' }}>
+                  Sin coincidencias para &ldquo;{spotlightQuery}&rdquo;
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {spotlightResults.map(item => (
+                    <div
+                      key={item.id}
+                      onClick={() => { setSpotlightOpen(false); router.push(item.link); }}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px',
+                        borderRadius: '10px', cursor: 'pointer', border: '1px solid #F1ECE6', background: '#fff'
+                      }}
+                      onMouseEnter={e => e.currentTarget.style.background = '#FAF6F0'}
+                      onMouseLeave={e => e.currentTarget.style.background = '#fff'}
+                    >
+                      <span style={{ fontSize: '1.35rem', width: '34px', textAlign: 'center' }}>{item.icon}</span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', fontWeight: 800, background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A', padding: '1px 6px', borderRadius: '5px' }}>
+                            {item.code}
+                          </span>
+                          <strong style={{ fontSize: '0.85rem', color: '#1E293B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.title}
+                          </strong>
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '2px' }}>{item.subtitle}</div>
+                      </div>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 700, background: '#F1F5F9', color: '#334155', padding: '3px 8px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                        {item.badge}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ MODAL CAMBIAR MI CONTRASEÑA ══ */}
+      {passwordModalOpen && (
+        <div className="inactivity-modal-overlay" style={{ zIndex: 10004 }} onClick={() => setPasswordModalOpen(false)}>
+          <form
+            className="inactivity-modal"
+            style={{ maxWidth: '420px', textAlign: 'left', padding: '24px 26px', borderRadius: '18px' }}
+            onClick={e => e.stopPropagation()}
+            onSubmit={handleChangeOwnPassword}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid #F0EAE1', paddingBottom: '10px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.12rem', color: '#2C1810' }}>🔑 Cambiar mi Contraseña</h3>
+              <button type="button" onClick={() => setPasswordModalOpen(false)} style={{ background: 'transparent', border: 'none', fontSize: '1.3rem', cursor: 'pointer', color: '#9CA3AF' }}>✕</button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Contraseña actual *</label>
+                <input
+                  type="password"
+                  required
+                  value={pwForm.currentPassword}
+                  onChange={e => setPwForm(f => ({ ...f, currentPassword: e.target.value }))}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '9px', border: '1px solid #E5D8CC', fontSize: '0.88rem' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Nueva contraseña *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Mínimo 8 caracteres, mayúscula y número"
+                  value={pwForm.newPassword}
+                  onChange={e => setPwForm(f => ({ ...f, newPassword: e.target.value }))}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '9px', border: '1px solid #E5D8CC', fontSize: '0.88rem' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Confirmar nueva contraseña *</label>
+                <input
+                  type="password"
+                  required
+                  value={pwForm.confirmPassword}
+                  onChange={e => setPwForm(f => ({ ...f, confirmPassword: e.target.value }))}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '9px', border: '1px solid #E5D8CC', fontSize: '0.88rem' }}
+                />
+              </div>
+            </div>
+
+            {pwError && (
+              <div style={{ marginTop: '12px', padding: '8px 12px', borderRadius: '8px', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.8rem', border: '1px solid #FCA5A5' }}>
+                ⚠️ {pwError}
+              </div>
+            )}
+            {pwSuccess && (
+              <div style={{ marginTop: '12px', padding: '8px 12px', borderRadius: '8px', background: '#F0FDF4', color: '#166534', fontSize: '0.8rem', border: '1px solid #86EFAC', fontWeight: 700 }}>
+                ✅ {pwSuccess}
+              </div>
+            )}
+
+            <div className="inactivity-modal-actions" style={{ gap: '10px', marginTop: '18px' }}>
+              <button type="button" className="btn-secondary" onClick={() => setPasswordModalOpen(false)} style={{ flex: 1 }}>Cancelar</button>
+              <button type="submit" className="btn-primary" disabled={pwLoading} style={{ flex: 1.3 }}>
+                {pwLoading ? 'Actualizando...' : 'Guardar Contraseña'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ══ PANEL DESLIZABLE: CENTRO DE NOTIFICACIONES ══ */}
+      {notifDrawerOpen && (
+        <div
+          className="inactivity-modal-overlay"
+          style={{ zIndex: 10003, justifyContent: 'flex-end', padding: 0 }}
+          onClick={() => setNotifDrawerOpen(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: '#fff', width: '100%', maxWidth: '420px', height: '100vh',
+              display: 'flex', flexDirection: 'column', boxShadow: '-12px 0 35px rgba(0,0,0,0.22)'
+            }}
+          >
+            <div style={{ padding: '18px 20px', background: '#2C1810', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#fff' }}>🔔 Centro de Notificaciones</h3>
+                <span style={{ fontSize: '0.74rem', color: '#E5D8CC' }}>{notifications.length} sin leer · {allNotifications.length} recientes</span>
+              </div>
+              <button type="button" onClick={() => setNotifDrawerOpen(false)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: '32px', height: '32px', borderRadius: '8px', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <div style={{ padding: '10px 16px', background: '#FAF6F0', borderBottom: '1px solid #E5D8CC', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '5px' }}>
+                {[
+                  { id: 'todas', label: 'Todas' },
+                  { id: 'noleidas', label: `Sin leer (${notifications.length})` },
+                  { id: 'mantenimiento', label: 'Tickets' },
+                ].map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setNotifDrawerFilter(f.id)}
+                    style={{
+                      padding: '5px 10px', borderRadius: '999px', fontSize: '0.73rem', fontWeight: 700, cursor: 'pointer',
+                      border: '1px solid #D1C7BD',
+                      background: notifDrawerFilter === f.id ? '#3D2314' : '#fff',
+                      color: notifDrawerFilter === f.id ? '#fff' : '#3D2314'
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              {notifications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={markAllNotificationsRead}
+                  style={{ border: 'none', background: 'transparent', color: '#6B3A2A', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  ✓ Marcar todo leído
+                </button>
+              )}
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {allNotifications
+                .filter(n => {
+                  if (notifDrawerFilter === 'noleidas') return !n.isRead;
+                  if (notifDrawerFilter === 'mantenimiento') return n.tipo === 'mantenimiento';
+                  return true;
+                })
+                .map((notif, idx) => {
+                  const isCritical = notif.estado_color === 'red';
+                  const isWarning = notif.estado_color === 'yellow' || notif.estado_color === 'orange';
+                  const dotColor = isCritical ? '#EF4444' : isWarning ? '#EAB308' : '#22C55E';
+                  return (
+                    <div
+                      key={idx}
+                      onClick={() => {
+                        setNotifDrawerOpen(false);
+                        if (notif.link) router.push(notif.link);
+                      }}
+                      style={{
+                        padding: '12px 14px', borderRadius: '11px', cursor: 'pointer',
+                        border: notif.isRead ? '1px solid #F1F5F9' : '1.5px solid #E5D8CC',
+                        background: notif.isRead ? '#FFFFFF' : '#FDF8F3',
+                        display: 'flex', gap: '10px', alignItems: 'flex-start'
+                      }}
+                    >
+                      <span style={{ width: '9px', height: '9px', borderRadius: '50%', background: dotColor, marginTop: '6px', flexShrink: 0 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#2C1810' }}>
+                          {notif.titulo || `Cambio de estado: ${notif.ciudad_nombre}`}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#6B5B52', marginTop: '3px' }}>
+                          {notif.mensaje ? `${notif.mensaje} — ${notif.pdv_nombre || ''}` : `${notif.pdv_nombre} → ${notif.estado_nombre}`}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: '#94A3B8', marginTop: '4px' }}>
+                          Por {notif.usuario || 'Sistema'} · {new Date(notif.created_at).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              {allNotifications.length === 0 && (
+                <div style={{ padding: '40px 20px', textAlign: 'center', color: '#94A3B8', fontSize: '0.85rem' }}>
+                  No hay notificaciones recientes para tu rol.
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -26,6 +26,16 @@ export async function GET(request) {
     // Generar el Excel llenado
     const buffer = await bpmExcel.generateFilledExcel(allCalificaciones);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Exportar',
+      modulo: 'Calidad BPM',
+      descripcion: `Exportó Matriz BPM consolidada (.xlsm) con ${allCalificaciones.length} calificaciones`,
+      registro_afectado: 'EXP-BPM',
+      request
+    });
+
     // Nombre del archivo con fecha
     const now = new Date();
     const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

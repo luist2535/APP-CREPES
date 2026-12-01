@@ -1,20 +1,24 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
 
-// Custom Interactive Signature Pad Component using HTML5 Canvas
+// Custom Interactive Signature Pad Component (Drawing + PNG Transparent Upload)
 function SignaturePad({ onSave, onClear, label, value }) {
   const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
   const isDrawing = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [padMode, setPadMode] = useState('draw'); // 'draw' | 'upload'
+  const [uploadedPreview, setUploadedPreview] = useState('');
+  const [cleanWhiteBg, setCleanWhiteBg] = useState(true);
+  const [uploadErr, setUploadErr] = useState('');
   const [signatureData, setSignatureData] = useState(value || '');
 
-  // Synchronize internal state if value prop changes
   useEffect(() => {
     setSignatureData(value || '');
   }, [value]);
 
-  // Prevent background scrolling when modal is open
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -26,33 +30,23 @@ function SignaturePad({ onSave, onClear, label, value }) {
     };
   }, [isOpen]);
 
-  // Handle canvas sizing and touch listeners when modal opens
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || padMode !== 'draw') return;
 
-    // Tiny delay to ensure DOM is rendered before getting dimensions
     const timer = setTimeout(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
-      ctx.strokeStyle = '#2C1810';
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
       const rect = canvas.getBoundingClientRect();
       canvas.width = rect.width || canvas.offsetWidth || 500;
-      canvas.height = rect.height || canvas.offsetHeight || 250;
+      canvas.height = rect.height || canvas.offsetHeight || 230;
       ctx.strokeStyle = '#2C1810';
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      // Programmatic touch event handlers to prevent default warning and page scrolling
       const preventDefault = (e) => {
-        if (e.target === canvas) {
-          e.preventDefault();
-        }
+        if (e.target === canvas) e.preventDefault();
       };
 
       const handleTouchStart = (e) => {
@@ -71,10 +65,8 @@ function SignaturePad({ onSave, onClear, label, value }) {
         ctx.stroke();
       };
 
-      const handleTouchEnd = (e) => {
-        if (isDrawing.current) {
-          isDrawing.current = false;
-        }
+      const handleTouchEnd = () => {
+        isDrawing.current = false;
       };
 
       canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -88,26 +80,19 @@ function SignaturePad({ onSave, onClear, label, value }) {
         canvas.removeEventListener('touchend', handleTouchEnd);
         canvas.removeEventListener('gesturestart', preventDefault);
       };
-    }, 150);
+    }, 120);
 
     return () => clearTimeout(timer);
-  }, [isOpen]);
+  }, [isOpen, padMode]);
 
   const getCoordinates = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
-
     if (e.touches && e.touches.length > 0) {
-      return {
-        x: e.touches[0].clientX - rect.left,
-        y: e.touches[0].clientY - rect.top
-      };
+      return { x: e.touches[0].clientX - rect.left, y: e.touches[0].clientY - rect.top };
     }
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
-    };
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
   const startDrawing = (e) => {
@@ -133,9 +118,7 @@ function SignaturePad({ onSave, onClear, label, value }) {
   };
 
   const stopDrawing = () => {
-    if (isDrawing.current) {
-      isDrawing.current = false;
-    }
+    isDrawing.current = false;
   };
 
   const clearCanvas = () => {
@@ -152,20 +135,43 @@ function SignaturePad({ onSave, onClear, label, value }) {
     fetch('/api/auth/me')
       .then(res => res.json())
       .then(data => {
-        if (data?.user?.firma) {
-          setSavedSignature(data.user.firma);
-        }
+        if (data?.user?.firma) setSavedSignature(data.user.firma);
       })
       .catch(console.error);
+
+    const onSigUpdated = (e) => setSavedSignature(e.detail || null);
+    window.addEventListener('signature-updated', onSigUpdated);
+    return () => window.removeEventListener('signature-updated', onSigUpdated);
   }, []);
 
+  const handleUploadFile = async (file) => {
+    if (!file) return;
+    setUploadErr('');
+    try {
+      const pngUrl = await processSignatureImageFile(file, { removeWhiteBg: cleanWhiteBg });
+      setUploadedPreview(pngUrl);
+    } catch (err) {
+      setUploadErr(err.message || 'Error al procesar imagen');
+    }
+  };
+
   const saveSignature = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    setUploadErr('');
+    let dataUrl = '';
 
-    const dataUrl = canvas.toDataURL();
+    if (padMode === 'upload') {
+      if (!uploadedPreview) {
+        setUploadErr('Selecciona una imagen PNG o transparente primero.');
+        return;
+      }
+      dataUrl = uploadedPreview;
+    } else {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      dataUrl = trimSignatureCanvas(canvas, 8) || canvas.toDataURL('image/png');
+    }
 
-    if (saveAsDefault) {
+    if (saveAsDefault && dataUrl) {
       try {
         await fetch('/api/auth/firma', {
           method: 'POST',
@@ -173,27 +179,30 @@ function SignaturePad({ onSave, onClear, label, value }) {
           body: JSON.stringify({ firma: dataUrl })
         });
         setSavedSignature(dataUrl);
+        window.dispatchEvent(new CustomEvent('signature-updated', { detail: dataUrl }));
       } catch (err) {
         console.error('Error saving default signature:', err);
       }
     }
 
     setSignatureData(dataUrl);
-    onSave(dataUrl);
+    onSave?.(dataUrl);
     setIsOpen(false);
   };
 
   const loadSavedSignature = () => {
     if (savedSignature) {
       setSignatureData(savedSignature);
-      onSave(savedSignature);
+      onSave?.(savedSignature);
       setIsOpen(false);
     }
   };
 
   const handleClear = () => {
     setSignatureData('');
-    onClear();
+    setUploadedPreview('');
+    if (onClear) onClear();
+    else onSave?.('');
   };
 
   return (
@@ -202,12 +211,15 @@ function SignaturePad({ onSave, onClear, label, value }) {
 
       {signatureData ? (
         <div className="signature-preview-box">
-          <div className="signature-preview-img-wrap">
+          <div className="signature-preview-img-wrap" style={{ background: 'repeating-conic-gradient(#F8FAFC 0% 25%, #FFFFFF 0% 50%) 50% / 14px 14px' }}>
             <img src={signatureData} alt="Firma capturada" />
           </div>
           <div className="signature-preview-actions">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIsOpen(true)}>
-              ✏️ Cambiar Firma
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setPadMode('draw'); setIsOpen(true); }}>
+              ✍️ Dibujar
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setPadMode('upload'); setIsOpen(true); }}>
+              📁 Subir PNG
             </button>
             <button type="button" className="btn btn-danger btn-sm" onClick={handleClear}>
               🗑️ Limpiar
@@ -215,57 +227,134 @@ function SignaturePad({ onSave, onClear, label, value }) {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button type="button" className="btn btn-primary btn-block btn-lg drawing-trigger-btn" onClick={() => setIsOpen(true)} style={{ flex: 1, margin: 0 }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary btn-block btn-lg drawing-trigger-btn" onClick={() => { setPadMode('draw'); setIsOpen(true); }} style={{ flex: 1, minWidth: '130px', margin: 0 }}>
             ✍️ Dibujar Firma
           </button>
+          <button type="button" className="btn btn-block btn-lg drawing-trigger-btn" onClick={() => { setPadMode('upload'); setIsOpen(true); }} style={{ flex: 1, minWidth: '130px', margin: 0, background: '#FAF6F0', color: '#3D2314', border: '1.5px solid #6B3A2A' }}>
+            📁 Subir PNG
+          </button>
           {savedSignature && (
-            <button type="button" className="btn btn-block btn-lg drawing-trigger-btn" onClick={loadSavedSignature} style={{ flex: 1, margin: 0, background: 'var(--color-primary-dark)' }}>
+            <button type="button" className="btn btn-block btn-lg drawing-trigger-btn" onClick={loadSavedSignature} style={{ flex: 1, minWidth: '140px', margin: 0, background: 'var(--color-primary-dark)' }}>
               ✒️ Cargar mi firma
             </button>
           )}
         </div>
       )}
 
-      {/* Modal Overlay for drawing */}
+      {/* Modal Overlay for drawing or PNG upload */}
       {isOpen && (
         <div className="sig-modal-overlay">
           <div className="sig-modal-container">
             <div className="sig-modal-header">
-              <h3>✍️ Dibujar Firma Digital</h3>
+              <h3>✒️ Firma Digital</h3>
               <button type="button" className="sig-modal-close" onClick={() => setIsOpen(false)}>×</button>
             </div>
 
             <div className="sig-modal-body">
-              <p className="sig-instruction">Por favor dibuje su firma dentro del recuadro:</p>
-
-              <div className="sig-canvas-frame">
-                <canvas
-                  ref={canvasRef}
-                  onMouseDown={startDrawing}
-                  onMouseMove={draw}
-                  onMouseUp={stopDrawing}
-                  onMouseLeave={stopDrawing}
-                />
+              <div style={{ display: 'flex', gap: '6px', background: '#FAF6F0', padding: '4px', borderRadius: '9px', marginBottom: '12px', border: '1px solid #E5D8CC' }}>
+                <button
+                  type="button"
+                  onClick={() => { setPadMode('draw'); setUploadErr(''); }}
+                  style={{ flex: 1, padding: '7px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, background: padMode === 'draw' ? '#3D2314' : 'transparent', color: padMode === 'draw' ? '#fff' : '#4A2518' }}
+                >
+                  ✍️ Dibujar en Pantalla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPadMode('upload'); setUploadErr(''); }}
+                  style={{ flex: 1, padding: '7px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, background: padMode === 'upload' ? '#3D2314' : 'transparent', color: padMode === 'upload' ? '#fff' : '#4A2518' }}
+                >
+                  📁 Subir PNG Transparente
+                </button>
               </div>
 
-              <div style={{ marginTop: '15px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#4b5563' }}>
-                  <input 
-                    type="checkbox" 
-                    checked={saveAsDefault} 
-                    onChange={(e) => setSaveAsDefault(e.target.checked)} 
+              {padMode === 'draw' ? (
+                <>
+                  <p className="sig-instruction">Por favor dibuje su firma dentro del recuadro:</p>
+                  <div className="sig-canvas-frame">
+                    <canvas
+                      ref={canvasRef}
+                      onMouseDown={startDrawing}
+                      onMouseMove={draw}
+                      onMouseUp={stopDrawing}
+                      onMouseLeave={stopDrawing}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const f = e.dataTransfer?.files?.[0];
+                      if (f) handleUploadFile(f);
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{
+                      minHeight: '170px', border: '2px dashed #6B3A2A', borderRadius: '10px',
+                      background: 'repeating-conic-gradient(#F1F5F9 0% 25%, #FFFFFF 0% 50%) 50% / 16px 16px',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                      padding: '16px', cursor: 'pointer', textAlign: 'center', gap: '8px'
+                    }}
+                  >
+                    {uploadedPreview ? (
+                      <>
+                        <img src={uploadedPreview} alt="Firma PNG" style={{ maxHeight: '110px', maxWidth: '100%', objectFit: 'contain' }} />
+                        <span style={{ fontSize: '0.75rem', color: '#059669', fontWeight: 700 }}>✓ Firma cargada (clic para cambiar imagen)</span>
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: '1.9rem' }}>📁</span>
+                        <strong style={{ fontSize: '0.85rem', color: '#2C1810' }}>Haz clic o arrastra una firma en PNG transparente</strong>
+                        <span style={{ fontSize: '0.74rem', color: '#64748B' }}>Soporta PNG transparente, WEBP o JPG sobre fondo blanco</span>
+                      </>
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={cleanWhiteBg} onChange={e => setCleanWhiteBg(e.target.checked)} />
+                    Convertir fondo blanco a transparente automáticamente
+                  </label>
+                </div>
+              )}
+
+              {uploadErr && (
+                <div style={{ marginTop: '10px', padding: '7px 10px', borderRadius: '7px', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.78rem' }}>
+                  ⚠️ {uploadErr}
+                </div>
+              )}
+
+              <div style={{ marginTop: '14px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#4b5563', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={saveAsDefault}
+                    onChange={(e) => setSaveAsDefault(e.target.checked)}
                     style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                   />
-                  Guardar como mi firma predeterminada
+                  Guardar como mi firma predeterminada del usuario
                 </label>
               </div>
             </div>
 
             <div className="sig-modal-footer">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={clearCanvas}>
-                🧹 Limpiar
-              </button>
+              {padMode === 'draw' ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={clearCanvas}>
+                  🧹 Limpiar
+                </button>
+              ) : <span />}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIsOpen(false)}>
                   Cancelar

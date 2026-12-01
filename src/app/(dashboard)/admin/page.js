@@ -2,6 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { processSignatureImageFile } from '@/lib/signatureUtils';
 
 function AdminContent() {
   const searchParams = useSearchParams();
@@ -138,6 +139,9 @@ function AdminContent() {
   const [userRolId, setUserRolId] = useState('');
   const [userCiudadId, setUserCiudadId] = useState('');
   const [userPdvId, setUserPdvId] = useState('');
+  const [userFirma, setUserFirma] = useState(null);
+  const [userFirmaChanged, setUserFirmaChanged] = useState(false);
+  const [userFirmaCleanBg, setUserFirmaCleanBg] = useState(true);
 
   // Form Fields - PDV
   const [pdvName, setPdvName] = useState('');
@@ -479,6 +483,8 @@ function AdminContent() {
     setUserEmail('');
     setUserPassword('');
     setUserPdvId('');
+    setUserFirma(null);
+    setUserFirmaChanged(false);
     setPdvName('');
     setPdvCiudadId(ciudades.length > 0 ? String(ciudades[0].id) : '');
     setPdvDireccion('');
@@ -496,6 +502,8 @@ function AdminContent() {
     setUserRolId(String(user.rol_id));
     setUserCiudadId(user.ciudad_id ? String(user.ciudad_id) : '');
     setUserPdvId(user.pdv_id ? String(user.pdv_id) : '');
+    setUserFirma(user.firma || null);
+    setUserFirmaChanged(false);
     setActiveTab('usuarios');
     setShowAddForm(true);
   };
@@ -595,6 +603,9 @@ function AdminContent() {
           if (userPassword) {
             payloadData.password = userPassword;
           }
+          if (userFirmaChanged) {
+            payloadData.firma = userFirma;
+          }
         } else {
           payloadData = {
             nombre: userName,
@@ -603,6 +614,7 @@ function AdminContent() {
             rol_id: parseInt(userRolId),
             ciudad_id: userCiudadId ? parseInt(userCiudadId) : null,
             pdv_id: userPdvId ? parseInt(userPdvId) : null,
+            firma: userFirma || null,
           };
         }
       } else if (activeTab === 'pdvs') {
@@ -1371,6 +1383,84 @@ function AdminContent() {
                             ))}
                           </select>
                         </div>
+
+                        <div className="form-group">
+                          <label className="form-label">✒️ Firma Digital del Usuario (PNG / Transparente — Opcional)</label>
+                          <div style={{
+                            border: '1.5px dashed #C7B9AE', borderRadius: '10px', padding: '12px',
+                            background: 'repeating-conic-gradient(#F8FAFC 0% 25%, #FFFFFF 0% 50%) 50% / 16px 16px',
+                            display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px'
+                          }}>
+                            {userFirma ? (
+                              <>
+                                <img src={userFirma} alt="Firma del usuario" style={{ maxHeight: '76px', maxWidth: '100%', objectFit: 'contain' }} />
+                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                  <label style={{ padding: '5px 12px', borderRadius: '7px', background: '#3D2314', color: '#fff', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}>
+                                    📁 Cambiar PNG
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/webp,image/jpeg"
+                                      style={{ display: 'none' }}
+                                      onChange={async (e) => {
+                                        const f = e.target.files?.[0];
+                                        if (!f) return;
+                                        try {
+                                          const url = await processSignatureImageFile(f, { removeWhiteBg: userFirmaCleanBg });
+                                          setUserFirma(url);
+                                          setUserFirmaChanged(true);
+                                        } catch (err) {
+                                          setFormError(err.message);
+                                        }
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setUserFirma(null); setUserFirmaChanged(true); }}
+                                    style={{ padding: '5px 12px', borderRadius: '7px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    🗑️ Quitar firma
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <span style={{ fontSize: '0.78rem', color: '#64748B', textAlign: 'center' }}>
+                                  Sube la firma en formato <strong>PNG transparente</strong> (o imagen sobre papel blanco)
+                                </span>
+                                <label style={{ padding: '7px 14px', borderRadius: '8px', background: '#FAF6F0', border: '1px solid #6B3A2A', color: '#3D2314', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}>
+                                  📁 Cargar firma PNG
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/webp,image/jpeg"
+                                    style={{ display: 'none' }}
+                                    onChange={async (e) => {
+                                      const f = e.target.files?.[0];
+                                      if (!f) return;
+                                      try {
+                                        const url = await processSignatureImageFile(f, { removeWhiteBg: userFirmaCleanBg });
+                                        setUserFirma(url);
+                                        setUserFirmaChanged(true);
+                                      } catch (err) {
+                                        setFormError(err.message);
+                                      }
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </>
+                            )}
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.73rem', color: '#475569', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={userFirmaCleanBg}
+                                onChange={e => setUserFirmaCleanBg(e.target.checked)}
+                              />
+                              Convertir fondo blanco a transparente automáticamente
+                            </label>
+                          </div>
+                        </div>
                       </>
                     )}
 
@@ -1638,6 +1728,28 @@ function AdminContent() {
                   <div>{testEmailResult.msg}</div>
                 </div>
               )}
+            </div>
+
+            {/* Respaldo Seguro de Base de Datos SQLite en Caliente */}
+            <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid #E5D8CC' }}>
+              <h5 style={{ margin: '0 0 6px', fontSize: '0.96rem', color: '#2C1810', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                💾 Respaldo en Caliente de Base de Datos (SQLite)
+              </h5>
+              <p style={{ margin: '0 0 12px', fontSize: '0.82rem', color: '#64748B', lineHeight: 1.45 }}>
+                Genera una copia íntegra (<code>.sqlite</code>) en caliente sin interrumpir a los usuarios conectados y conserva las últimas 10 copias locales en el servidor.
+              </p>
+              <a
+                href="/api/admin/backup"
+                download
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '8px',
+                  padding: '10px 18px', borderRadius: '10px', background: '#3D2314', color: '#FFFFFF',
+                  fontSize: '0.84rem', fontWeight: 700, textDecoration: 'none',
+                  boxShadow: '0 4px 10px rgba(61,35,20,0.18)'
+                }}
+              >
+                📥 Descargar Respaldo Completo (.sqlite)
+              </a>
             </div>
           </div>
         </div>

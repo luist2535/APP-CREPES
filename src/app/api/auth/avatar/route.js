@@ -22,6 +22,16 @@ export async function POST(request) {
       WHERE id = ?
     `).run(cleanAvatarUrl, user.id);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Usuarios',
+      descripcion: cleanAvatarUrl ? 'Actualizó su foto de perfil' : 'Eliminó su foto de perfil',
+      registro_afectado: `USR-${user.id}`,
+      request
+    });
+
     return NextResponse.json({ 
       success: true, 
       message: cleanAvatarUrl ? 'Foto de perfil actualizada correctamente' : 'Foto de perfil eliminada correctamente',

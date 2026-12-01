@@ -18,6 +18,16 @@ export async function POST(request) {
     const db = getDb();
     db.prepare('UPDATE users SET firma = ? WHERE id = ?').run(firma, user.id);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Usuarios',
+      descripcion: firma ? 'Actualizó su firma digital registrada' : 'Eliminó su firma digital registrada',
+      registro_afectado: `USR-${user.id}`,
+      request
+    });
+
     return NextResponse.json({ success: true, message: 'Firma guardada correctamente' });
   } catch (error) {
     console.error('Error saving signature:', error);

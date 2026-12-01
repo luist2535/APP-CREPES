@@ -16,11 +16,13 @@ export async function GET(request) {
     const activePdvId = dbUser ? dbUser.pdv_id : null;
 
     let query = `
-      SELECT s.*, p.nombre as pdv_nombre, a.nombre as area_nombre, u.nombre as creador_nombre
+      SELECT s.*, p.nombre as pdv_nombre, a.nombre as area_nombre, u.nombre as creador_nombre,
+             m.estado as mantenimiento_estado
       FROM solicitudes_visita s
       JOIN pdv p ON s.pdv_id = p.id
       JOIN areas a ON s.area_id = a.id
       JOIN users u ON s.user_id = u.id
+      LEFT JOIN mantenimientos m ON s.mantenimiento_id = m.id
     `;
     const params = [];
 
@@ -118,6 +120,16 @@ export async function POST(request) {
     }
 
     const ticketCode = 'TK-' + String(solicitudId).padStart(5, '0');
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Solicitudes',
+      descripcion: `Creó solicitud de soporte ${ticketCode} (${areaInfo?.nombre || 'Área'} · Urgencia: ${urgencia}): ${titulo}`,
+      registro_afectado: ticketCode,
+      datos_despues: { id: solicitudId, ticket: ticketCode, pdv: pdvInfo?.nombre, area: areaInfo?.nombre, titulo, urgencia, estado: 'pendiente' },
+      request
+    });
     return NextResponse.json({ success: true, message: `Solicitud registrada correctamente. Tu número de ticket es: ${ticketCode}`, id: solicitudId, ticket_code: ticketCode });
   } catch (error) {
     console.error('Error en POST api/solicitudes:', error);
@@ -138,8 +150,116 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'ID y acción son requeridos' }, { status: 400 });
     }
 
+    if (action === 'convertir_ticket') {
+      const rolInt = parseInt(user.rol_id);
+      if (![1, 2, 4, 9, 12, 16].includes(rolInt)) {
+        return NextResponse.json({ error: 'No autorizado para generar tickets técnicos' }, { status: 403 });
+      }
+
+      const sol = db.prepare(`
+        SELECT s.*, p.nombre as pdv_nombre, a.nombre as area_nombre
+        FROM solicitudes_visita s
+        LEFT JOIN pdv p ON s.pdv_id = p.id
+        LEFT JOIN areas a ON s.area_id = a.id
+        WHERE s.id = ?
+      `).get(parseInt(id));
+
+      if (!sol) {
+        return NextResponse.json({ error: 'Solicitud no encontrada' }, { status: 404 });
+      }
+      if (sol.mantenimiento_id) {
+        return NextResponse.json({
+          success: true,
+          mantenimiento_id: sol.mantenimiento_id,
+          message: `Esta solicitud ya está vinculada al ticket ${sol.mantenimiento_id}`
+        });
+      }
+
+      const tkCode = 'TK-' + String(sol.id).padStart(5, '0');
+      const isSistemas = parseInt(sol.area_id) === 7 || (sol.area_nombre || '').toLowerCase().includes('sistema');
+      const prefijo = isSistemas ? 'ST' : 'MT';
+      const areaRegistro = isSistemas ? 'Sistemas' : 'Mantenimiento';
+      const prioridad = sol.urgencia === 'urgente' ? 'Alta' : 'Media';
+      const fechaHoy = new Date().toISOString().split('T')[0];
+
+      let createdTicketId = '';
+      const convertTx = db.transaction(() => {
+        const rowCorr = db.prepare('SELECT ultimo_numero FROM mantenimientos_correlativos WHERE prefijo = ?').get(prefijo);
+        const siguiente = (rowCorr ? rowCorr.ultimo_numero : 1000) + 1;
+        if (rowCorr) {
+          db.prepare('UPDATE mantenimientos_correlativos SET ultimo_numero = ? WHERE prefijo = ?').run(siguiente, prefijo);
+        } else {
+          db.prepare('INSERT INTO mantenimientos_correlativos (prefijo, ultimo_numero) VALUES (?, ?)').run(prefijo, siguiente);
+        }
+        createdTicketId = `${prefijo}-${siguiente}`;
+
+        db.prepare(`
+          INSERT INTO mantenimientos (
+            id, prefijo, numero_correlativo, tipo_mantenimiento, area_registro,
+            area_hallazgo, equipo_id, pdv_id, descripcion, fecha_evidencia, prioridad,
+            observaciones, user_id_registro, evidencias
+          ) VALUES (?, ?, ?, 'Correctivo', ?, ?, NULL, ?, ?, ?, ?, ?, ?, '[]')
+        `).run(
+          createdTicketId,
+          prefijo,
+          siguiente,
+          areaRegistro,
+          sol.pdv_nombre || 'Punto de Venta',
+          sol.pdv_id,
+          `[${tkCode}] ${sol.titulo} — ${sol.descripcion}`,
+          fechaHoy,
+          prioridad,
+          `Generado en 1 clic desde Solicitud de Soporte ${tkCode}`,
+          user.id
+        );
+
+        db.prepare(`
+          INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_nuevo, detalles_cambio)
+          VALUES (?, ?, 'CREACION', 'Pendiente', ?)
+        `).run(createdTicketId, user.id, JSON.stringify({ origen_solicitud: tkCode, prioridad }));
+
+        db.prepare(`
+          UPDATE solicitudes_visita
+          SET estado = 'programada', mantenimiento_id = ?
+          WHERE id = ?
+        `).run(createdTicketId, sol.id);
+      });
+      convertTx();
+
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: areaRegistro,
+        descripcion: `Convirtió la solicitud ${tkCode} (${sol.pdv_nombre || 'PDV'}) en orden técnica ${createdTicketId}: ${sol.titulo}`,
+        registro_afectado: createdTicketId,
+        datos_antes: { solicitud: tkCode, estado_solicitud: sol.estado },
+        datos_despues: { solicitud: tkCode, ticket_generado: createdTicketId, area: areaRegistro, prioridad, estado_solicitud: 'programada' },
+        request
+      });
+
+      return NextResponse.json({
+        success: true,
+        mantenimiento_id: createdTicketId,
+        message: `¡Orden ${createdTicketId} creada y vinculada exitosamente a ${tkCode}!`
+      });
+    }
+
     if (action === 'rechazar') {
+      const prevSol = db.prepare('SELECT id, titulo, estado, urgencia FROM solicitudes_visita WHERE id = ?').get(parseInt(id));
       db.prepare("UPDATE solicitudes_visita SET estado = 'rechazada' WHERE id = ?").run(parseInt(id));
+      const ticketCode = 'TK-' + String(id).padStart(5, '0');
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Rechazar',
+        modulo: 'Solicitudes',
+        descripcion: `Rechazó la solicitud de soporte ${ticketCode}${prevSol?.titulo ? ` (${prevSol.titulo})` : ''}`,
+        registro_afectado: ticketCode,
+        datos_antes: prevSol ? { estado: prevSol.estado, titulo: prevSol.titulo } : null,
+        datos_despues: { estado: 'rechazada' },
+        request
+      });
       return NextResponse.json({ success: true, message: 'Solicitud rechazada con éxito.' });
     }
 
@@ -167,6 +287,7 @@ export async function DELETE(request) {
     if (!idsStr) return NextResponse.json({ error: 'Faltan IDs' }, { status: 400 });
     
     const ids = idsStr.split(',').map(id => parseInt(id));
+    const prevRows = db.prepare(`SELECT id, titulo, estado FROM solicitudes_visita WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
     
     const stmt = db.prepare("DELETE FROM solicitudes_visita WHERE id = ?");
     const deleteTx = db.transaction((idsToDelete) => {
@@ -175,6 +296,17 @@ export async function DELETE(request) {
       }
     });
     deleteTx(ids);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Solicitudes',
+      descripcion: `Eliminó ${ids.length} solicitud(es) de soporte: ${ids.map(i => 'TK-' + String(i).padStart(5, '0')).join(', ')}`,
+      registro_afectado: ids.length === 1 ? 'TK-' + String(ids[0]).padStart(5, '0') : `TK-LOTE(${ids.length})`,
+      datos_antes: { eliminadas: prevRows },
+      request
+    });
     
     return NextResponse.json({ success: true, message: 'Solicitudes eliminadas correctamente.' });
   } catch (error) {

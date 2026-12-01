@@ -173,12 +173,13 @@ export async function PATCH(request, { params }) {
         const { logAudit } = require('@/lib/audit');
         const tecObj = db.prepare('SELECT nombre FROM users WHERE id = ?').get(tecnico_id);
         logAudit({
-          usuario: user.nombre || 'Jefe',
-          rol: user.rol_nombre || 'Jefe',
+          user,
           accion: 'Asignar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Asignó el ticket ${id} al técnico ${tecObj?.nombre || '#' + tecnico_id} para el ${fecha_programada}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado, tecnico_id: actual.tecnico_id, prioridad: actual.prioridad, fecha_programada: actual.fecha_programada },
+          datos_despues: { estado: 'Asignado', tecnico: tecObj?.nombre || tecnico_id, prioridad: prioridad || actual.prioridad, fecha_programada },
           request
         });
       } catch (e) {}
@@ -273,12 +274,13 @@ export async function PATCH(request, { params }) {
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre || 'Técnico',
-          rol: user.rol_nombre || 'Mantenimiento',
+          user,
           accion: 'Editar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Inició la ejecución del ticket ${id}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado },
+          datos_despues: { estado: 'En proceso' },
           request
         });
       } catch (e) {}
@@ -337,12 +339,13 @@ export async function PATCH(request, { params }) {
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre || 'Técnico',
-          rol: user.rol_nombre || 'Mantenimiento',
+          user,
           accion: 'Editar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Finalizó ejecución y envió a aprobación el ticket ${id}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado },
+          datos_despues: { estado: 'Por Aprobar', solucion_aplicada, evidencias: evidenciasFinales.length },
           request
         });
       } catch (e) {}
@@ -418,12 +421,13 @@ export async function PATCH(request, { params }) {
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre || 'Jefe',
-          rol: user.rol_nombre || 'Jefe',
+          user,
           accion: 'Aprobar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Aprobó y cerró el ticket ${id}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado },
+          datos_despues: { estado: 'Finalizado', observaciones_aprobacion: observaciones_aprobacion || 'Aprobado' },
           request
         });
       } catch (e) {}
@@ -494,12 +498,13 @@ export async function PATCH(request, { params }) {
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre || 'Jefe',
-          rol: user.rol_nombre || 'Jefe',
+          user,
           accion: 'Rechazar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Devolvió el ticket ${id} al técnico: ${(motivo_devolucion || '').slice(0, 80)}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado },
+          datos_despues: { estado: 'En proceso', motivo_devolucion },
           request
         });
       } catch (e) {}
@@ -546,12 +551,13 @@ export async function PATCH(request, { params }) {
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre || 'Usuario',
-          rol: user.rol_nombre || 'Operación',
+          user,
           accion: 'Eliminar',
-          modulo: 'Mantenimiento',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Canceló el ticket ${id}: ${(motivo || 'Sin motivo').slice(0, 80)}`,
           registro_afectado: id,
+          datos_antes: { estado: actual.estado },
+          datos_despues: { estado: 'Cancelado', motivo: motivo || 'Sin motivo' },
           request
         });
       } catch (e) {}
@@ -569,13 +575,25 @@ export async function PATCH(request, { params }) {
         VALUES (?, ?, 'EVIDENCIA', ?)
       `).run(id, user.id, JSON.stringify({ count: evidencias.length }));
 
+      try {
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Subir Foto',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+          descripcion: `Actualizó evidencias fotográficas del ticket ${id} (${evidencias.length} archivo(s))`,
+          registro_afectado: id,
+          request
+        });
+      } catch (e) {}
+
       return NextResponse.json({ message: 'Evidencias actualizadas' });
     }
 
     // ===== EDITAR CAMPOS GENERALES =====
     if (accion === 'editar') {
       const { descripcion, area_hallazgo, prioridad, observaciones } = body;
-      const antes = { descripcion: actual.descripcion, area_hallazgo: actual.area_hallazgo, prioridad: actual.prioridad };
+      const antes = { descripcion: actual.descripcion, area_hallazgo: actual.area_hallazgo, prioridad: actual.prioridad, observaciones: actual.observaciones };
 
       db.prepare(`
         UPDATE mantenimientos SET
@@ -590,6 +608,25 @@ export async function PATCH(request, { params }) {
         INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, detalles_cambio)
         VALUES (?, ?, 'MODIFICACION', ?)
       `).run(id, user.id, JSON.stringify({ antes, despues: body }));
+
+      try {
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+          descripcion: `Editó información general del ticket ${id}`,
+          registro_afectado: id,
+          datos_antes: antes,
+          datos_despues: {
+            descripcion: descripcion ?? actual.descripcion,
+            area_hallazgo: area_hallazgo ?? actual.area_hallazgo,
+            prioridad: prioridad ?? actual.prioridad,
+            observaciones: observaciones ?? actual.observaciones
+          },
+          request
+        });
+      } catch (e) {}
 
       return NextResponse.json({ message: 'Ticket actualizado' });
     }
@@ -611,6 +648,20 @@ export async function PATCH(request, { params }) {
         evidenciasActuales = [...evidenciasActuales, ...fileUrls];
         db.prepare('UPDATE mantenimientos SET evidencias = ? WHERE id = ?').run(JSON.stringify(evidenciasActuales), id);
       }
+
+      try {
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+          descripcion: `Guardó avance parcial de ejecución en el ticket ${id}${fileUrls.length > 0 ? ` (+${fileUrls.length} foto(s))` : ''}`,
+          registro_afectado: id,
+          datos_despues: { solucion_aplicada: solucion_aplicada || null, observaciones: observaciones || null, nuevas_evidencias: fileUrls.length },
+          request
+        });
+      } catch (e) {}
+
       return NextResponse.json({ message: 'Avance del trabajo guardado correctamente' });
     }
 

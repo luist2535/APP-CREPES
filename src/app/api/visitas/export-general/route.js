@@ -53,6 +53,16 @@ export async function GET(request) {
     query += ' ORDER BY v.fecha DESC, v.hora_inicio DESC';
     const visitas = db.prepare(query).all(...params);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Exportar',
+      modulo: 'Reportes',
+      descripcion: `Exportó historial consolidado de visitas en Excel (${visitas.length} registros)`,
+      registro_afectado: 'EXP-VISITAS',
+      request
+    });
+
     const workbook = new Excel.Workbook();
     const sheet = workbook.addWorksheet('Historial de Visitas', {
       views: [{ showGridLines: true }]

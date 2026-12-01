@@ -124,6 +124,37 @@ export default function SolicitudesPage() {
     );
   };
 
+  const handleConvertToTicket = async (solicitud) => {
+    const tkCode = 'TK-' + String(solicitud.id).padStart(5, '0');
+    const pref = parseInt(solicitud.area_id) === 7 ? 'ST' : 'MT';
+    setConfirmModal({
+      show: true,
+      title: `Generar Orden ${pref} en 1 clic`,
+      message: `¿Deseas convertir la solicitud ${tkCode} ("${solicitud.titulo}") en un ticket formal de ${pref === 'ST' ? 'Sistemas (ST)' : 'Mantenimiento (MT)'}?`,
+      onConfirm: async () => {
+        setConfirmModal({ show: false, title: '', message: '', onConfirm: null });
+        try {
+          const res = await fetch('/api/solicitudes', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: solicitud.id, action: 'convertir_ticket' })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Error al convertir solicitud');
+          setAlertModal({
+            show: true,
+            title: 'Orden Técnica Creada',
+            message: data.message,
+            type: 'success'
+          });
+          loadData();
+        } catch (err) {
+          setAlertModal({ show: true, title: 'Error', message: err.message, type: 'error' });
+        }
+      }
+    });
+  };
+
   const handleRejectRequest = (solicitudId) => {
     setConfirmModal({
       show: true,
@@ -450,23 +481,54 @@ export default function SolicitudesPage() {
                             </span>
                           </td>
                           <td>
-                            <span className={`status-pill ${s.estado}`}>
-                              {s.estado === 'pendiente' && '⏳ Pendiente'}
-                              {s.estado === 'programada' && '📅 Programada'}
-                              {s.estado === 'rechazada' && '❌ Rechazada'}
-                              {s.estado === 'cerrada' && '✓ Cerrada'}
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                              <span className={`status-pill ${s.mantenimiento_estado === 'Finalizado' ? 'cerrada' : s.estado}`}>
+                                {s.mantenimiento_estado === 'Finalizado' ? '✓ Cerrada' : (
+                                  <>
+                                    {s.estado === 'pendiente' && '⏳ Pendiente'}
+                                    {s.estado === 'programada' && '⚙️ En Trámite'}
+                                    {s.estado === 'rechazada' && '❌ Rechazada'}
+                                    {s.estado === 'cerrada' && '✓ Cerrada'}
+                                  </>
+                                )}
+                              </span>
+                              {s.mantenimiento_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => router.push('/mantenimiento')}
+                                  style={{
+                                    border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1D4ED8',
+                                    borderRadius: '6px', padding: '2px 7px', fontSize: '0.7rem', fontWeight: 800,
+                                    cursor: 'pointer', fontFamily: 'monospace'
+                                  }}
+                                  title={`Estado actual en tablero técnico: ${s.mantenimiento_estado || 'Asignado'}`}
+                                >
+                                  🔗 {s.mantenimiento_id} {s.mantenimiento_estado ? `(${s.mantenimiento_estado})` : ''}
+                                </button>
+                              )}
+                            </div>
                           </td>
                           {(userRole === 1 || userRole === 2 || userRole === 4 || userRole === 9) && (
                             <td>
                               {s.estado === 'pendiente' ? (
-                                <div className="action-buttons-group">
+                                <div className="action-buttons-group" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConvertToTicket(s)}
+                                    style={{
+                                      padding: '5px 9px', fontSize: '0.74rem', fontWeight: 800,
+                                      borderRadius: '7px', border: 'none', background: '#3D2314', color: '#fff', cursor: 'pointer'
+                                    }}
+                                    title="Crear orden formal ST/MT prellenada en 1 clic"
+                                  >
+                                    ⚡ Crear {parseInt(s.area_id) === 7 ? 'ST' : 'MT'}
+                                  </button>
                                   <button 
                                     className="btn btn-success btn-sm"
                                     onClick={() => handleScheduleRedirect(s)}
                                     style={{ padding: '4px 8px', fontSize: '0.75rem', fontWeight: 'bold' }}
                                   >
-                                    Programar Visita 📅
+                                    Agendar 📅
                                   </button>
                                   <button 
                                     className="btn btn-danger btn-sm"
@@ -476,6 +538,14 @@ export default function SolicitudesPage() {
                                     Rechazar ❌
                                   </button>
                                 </div>
+                              ) : s.mantenimiento_id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => router.push('/mantenimiento')}
+                                  style={{ padding: '4px 9px', fontSize: '0.73rem', fontWeight: 700, borderRadius: '6px', border: '1px solid #E5D8CC', background: '#FAF6F0', color: '#3D2314', cursor: 'pointer' }}
+                                >
+                                  Ir a {s.mantenimiento_id} →
+                                </button>
                               ) : (
                                 <span className="text-muted italic text-xs">Resuelta</span>
                               )}
@@ -549,6 +619,12 @@ export default function SolicitudesPage() {
                               >
                                 {s.estado === 'pendiente' ? (
                                   <>
+                                    <button
+                                      onClick={() => { setActiveMobileMenuId(null); handleConvertToTicket(s); }}
+                                      style={{ padding: '10px 14px', textAlign: 'left', border: 'none', background: '#FAF6F0', color: '#3D2314', fontSize: '0.8rem', fontWeight: 'bold', cursor: 'pointer', borderBottom: '1px solid #eee' }}
+                                    >
+                                      ⚡ Crear Ticket {parseInt(s.area_id) === 7 ? 'ST' : 'MT'}
+                                    </button>
                                     <button 
                                       onClick={() => { setActiveMobileMenuId(null); handleScheduleRedirect(s); }}
                                       style={{ padding: '10px 14px', textAlign: 'left', border: 'none', background: 'none', fontSize: '0.8rem', fontWeight: 'bold', cursor: 'pointer', borderBottom: '1px solid #eee' }}

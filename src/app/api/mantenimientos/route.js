@@ -298,12 +298,12 @@ export async function POST(request) {
     try {
       const { logAudit } = require('@/lib/audit');
       logAudit({
-        usuario: user.nombre || 'Usuario',
-        rol: user.rol_nombre || 'Operación',
+        user,
         accion: 'Crear',
-        modulo: 'Mantenimiento',
+        modulo: prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
         descripcion: `Registró ticket ${id} (${tipo_mantenimiento} - ${area_registro}): ${(descripcion || '').slice(0, 90)}`,
         registro_afectado: id,
+        datos_despues: { id, tipo_mantenimiento, area_registro, prioridad: prioridad || 'Media', equipo_id: equipo_id_real || null, pdv_id: pdvIdFinal || null },
         request
       });
     } catch (e) {}

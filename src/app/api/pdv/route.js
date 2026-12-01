@@ -99,6 +99,19 @@ export async function PUT(request) {
       WHERE p.id = ?
     `).get(pdv_id);
     
+    const prevEstado = db.prepare('SELECT nombre FROM estados_pdv WHERE id = ?').get(pdv.estado_id);
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Territorial',
+      descripcion: `Cambió estado del PDV "${pdv.nombre}" de "${prevEstado?.nombre || pdv.estado_id}" a "${updatedPdv?.estado_nombre || estado_id}"`,
+      registro_afectado: `PDV-${pdv_id}`,
+      datos_antes: { pdv: pdv.nombre, estado: prevEstado?.nombre || pdv.estado_id },
+      datos_despues: { pdv: pdv.nombre, estado: updatedPdv?.estado_nombre || estado_id, observacion: observacion || null },
+      request
+    });
+    
     return NextResponse.json({ pdv: updatedPdv, message: 'Estado actualizado correctamente' });
   } catch (error) {
     console.error('PDV update error:', error);

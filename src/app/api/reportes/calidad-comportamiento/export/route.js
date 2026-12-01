@@ -15,6 +15,16 @@ export async function GET(request) {
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Exportar',
+      modulo: 'Reportes',
+      descripcion: 'Exportó reporte analítico de Comportamiento de Calidad en Excel',
+      registro_afectado: 'EXP-CALIDAD',
+      request
+    });
+
     const { searchParams } = new URL(request.url);
     const pdvId = searchParams.get('pdv_id') || 'all';
     const ciudadId = searchParams.get('ciudad_id') || 'all';

@@ -187,7 +187,7 @@ function getUserAssignedCityId(user, db) {
 }
 
 const DEFAULT_ROLE_PERMISSIONS = {
-  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'plantillas'],
+  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'plantillas', 'auditoria'],
   2: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas'],
   3: ['dashboard', 'calendario', 'visitas', 'reportes', 'archivos'],
   4: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega'],
@@ -195,7 +195,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
   6: ['dashboard', 'calendario', 'visitas', 'reportes', 'archivos'],
   7: ['dashboard', 'calendario', 'visitas', 'reportes', 'archivos'],
   8: ['dashboard', 'territorial', 'calendario', 'reportes', 'archivos'],
-  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega'],
+  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'auditoria'],
   10: ['dashboard', 'calendario', 'visitas', 'archivos'],
   11: ['dashboard', 'calendario', 'visitas', 'archivos'],
   12: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'archivos', 'actas_entrega'],
@@ -219,6 +219,7 @@ const MODULE_DEFINITIONS = [
   { key: 'archivos', nombre: 'Repositorio Documental', icon: '📁', desc: 'Biblioteca de documentos, manuales y evidencias' },
   { key: 'actas_entrega', nombre: 'Actas de Entrega de Equipos', icon: '📝', desc: 'Creación y gestión de actas digitales TEC-F-03' },
   { key: 'plantillas', nombre: 'Plantillas de Visitas', icon: '⚙️', desc: 'Edición y configuración de ítems o checklists' },
+  { key: 'auditoria', nombre: 'Bitácora de Sistema', icon: '🛡️', desc: 'Monitoreo en vivo de accesos, cambios antes/después y seguridad TI' },
   { key: 'admin', nombre: 'Configuración del Sistema', icon: '⚙️', desc: 'Administración de usuarios, PDVs y áreas funcionales' }
 ];
 

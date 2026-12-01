@@ -107,6 +107,17 @@ export async function POST(request) {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(nombre, area_registro, tipo_mantenimiento, equipo_id || null, itemsJson, user.id);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Plantillas',
+      descripcion: `Creó plantilla de checklist técnico "${nombre}" (${area_registro} · ${tipo_mantenimiento})`,
+      registro_afectado: `CHK-${result.lastInsertRowid}`,
+      datos_despues: { nombre, area_registro, tipo_mantenimiento, total_items: items.length },
+      request
+    });
+
     const nuevaPlantilla = db.prepare(`
       SELECT cp.*, u.nombre as creado_por_nombre
       FROM checklist_plantillas cp
@@ -193,6 +204,18 @@ export async function PUT(request) {
       WHERE id = ?
     `).run(nombre, area_registro, tipo_mantenimiento, equipo_id || null, itemsJson, id);
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Plantillas',
+      descripcion: `Actualizó plantilla de checklist técnico "${nombre}" (${items.length} ítems)`,
+      registro_afectado: `CHK-${id}`,
+      datos_antes: { nombre: plantilla.nombre, area_registro: plantilla.area_registro, tipo_mantenimiento: plantilla.tipo_mantenimiento },
+      datos_despues: { nombre, area_registro, tipo_mantenimiento, total_items: items.length },
+      request
+    });
+
     const plantillaActualizada = db.prepare(`
       SELECT cp.*, u.nombre as creado_por_nombre
       FROM checklist_plantillas cp
@@ -239,6 +262,17 @@ export async function DELETE(request) {
     }
 
     db.prepare('DELETE FROM checklist_plantillas WHERE id = ?').run(id);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Plantillas',
+      descripcion: `Eliminó plantilla de checklist técnico "${plantilla.nombre}"`,
+      registro_afectado: `CHK-${id}`,
+      datos_antes: { nombre: plantilla.nombre, area_registro: plantilla.area_registro, tipo_mantenimiento: plantilla.tipo_mantenimiento },
+      request
+    });
 
     return NextResponse.json({ message: 'Plantilla eliminada exitosamente' });
   } catch (error) {

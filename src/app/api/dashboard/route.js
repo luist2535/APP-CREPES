@@ -181,6 +181,64 @@ export async function GET(request) {
       '30 días': serie30,
     };
 
+    // ── Resumen Técnico en Vivo: Sistemas (ST), Mantenimiento (MT), Solicitudes (TK) y Equipos ──
+    let pulsoTecnico = null;
+    try {
+      let pdvScope = null;
+      if (rolInt === 17) {
+        const dbUser = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
+        pdvScope = dbUser?.pdv_id || -1;
+      }
+
+      const mantWhere = pdvScope ? 'WHERE pdv_id = ?' : '';
+      const mantParams = pdvScope ? [pdvScope] : [];
+
+      const mtStats = db.prepare(`
+        SELECT
+          SUM(CASE WHEN prefijo = 'ST' AND estado NOT IN ('Finalizado', 'Cancelado') THEN 1 ELSE 0 END) as st_abiertos,
+          SUM(CASE WHEN prefijo = 'ST' AND prioridad IN ('Alta', 'Crítica') AND estado NOT IN ('Finalizado', 'Cancelado') THEN 1 ELSE 0 END) as st_criticos,
+          SUM(CASE WHEN prefijo = 'MT' AND estado NOT IN ('Finalizado', 'Cancelado') THEN 1 ELSE 0 END) as mt_abiertos,
+          SUM(CASE WHEN estado = 'Por Aprobar' THEN 1 ELSE 0 END) as por_aprobar,
+          SUM(CASE WHEN estado = 'En proceso' THEN 1 ELSE 0 END) as en_proceso
+        FROM mantenimientos
+        ${mantWhere}
+      `).get(...mantParams);
+
+      const solWhere = pdvScope ? "WHERE estado = 'pendiente' AND pdv_id = ?" : "WHERE estado = 'pendiente'";
+      const solStats = db.prepare(`
+        SELECT
+          COUNT(*) as pendientes,
+          SUM(CASE WHEN urgencia = 'urgente' THEN 1 ELSE 0 END) as urgentes
+        FROM solicitudes_visita
+        ${solWhere}
+      `).get(...mantParams);
+
+      const eqWhere = pdvScope
+        ? "WHERE activo = 1 AND pdv_id = ? AND proximo_mantenimiento IS NOT NULL"
+        : "WHERE activo = 1 AND proximo_mantenimiento IS NOT NULL";
+      const eqStats = db.prepare(`
+        SELECT
+          SUM(CASE WHEN DATE(proximo_mantenimiento) < DATE('now', 'localtime') THEN 1 ELSE 0 END) as vencidos,
+          SUM(CASE WHEN DATE(proximo_mantenimiento) BETWEEN DATE('now', 'localtime') AND DATE('now', 'localtime', '+7 days') THEN 1 ELSE 0 END) as proximos_7d
+        FROM equipos
+        ${eqWhere}
+      `).get(...mantParams);
+
+      pulsoTecnico = {
+        stAbiertos: mtStats?.st_abiertos || 0,
+        stCriticos: mtStats?.st_criticos || 0,
+        mtAbiertos: mtStats?.mt_abiertos || 0,
+        porAprobar: mtStats?.por_aprobar || 0,
+        enProceso: mtStats?.en_proceso || 0,
+        solicitudesPendientes: solStats?.pendientes || 0,
+        solicitudesUrgentes: solStats?.urgentes || 0,
+        equiposVencidos: eqStats?.vencidos || 0,
+        equiposProximos7d: eqStats?.proximos_7d || 0,
+      };
+    } catch (e) {
+      console.warn('Error computing pulsoTecnico:', e.message);
+    }
+
     return NextResponse.json({
       totalPdv,
       pdvPorEstado,
@@ -191,7 +249,8 @@ export async function GET(request) {
       ultimasActividades,
       visitasPendientes,
       agendaHoy,
-      tendencias
+      tendencias,
+      pulsoTecnico
     });
   } catch (error) {
     console.error('Dashboard error:', error);

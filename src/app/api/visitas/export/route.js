@@ -43,6 +43,16 @@ export async function GET(request) {
       return NextResponse.json({ error: 'No autorizado para exportar visitas de otra ciudad' }, { status: 403 });
     }
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Exportar',
+      modulo: 'Visitas',
+      descripcion: `Exportó checklist Excel de la visita #${visit.id} (${visit.pdv_nombre || 'PDV'})`,
+      registro_afectado: `VIS-${visit.id}`,
+      request
+    });
+
     const rawCampos = visit.campos_personalizados || visit.campos;
     if (!rawCampos) {
       return NextResponse.json({ error: 'Esta visita no posee un formulario checklist o campos configurados' }, { status: 400 });

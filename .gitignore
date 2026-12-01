@@ -60,6 +60,7 @@ startup_log.txt
 database.sqlite
 database.sqlite-shm
 database.sqlite-wal
+/database/backups/
 
 # Scripts de prueba y utilidades locales
 fix_*.js

@@ -1,0 +1,170 @@
+import { NextResponse } from 'next/server';
+import { getDb } from '@/lib/db';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request) {
+  try {
+    const user = getUserFromRequest(request);
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const q = (searchParams.get('q') || '').trim();
+    if (q.length < 2) {
+      return NextResponse.json({ results: [] });
+    }
+
+    const db = getDb();
+    const rolInt = parseInt(user.rol_id);
+    const like = `%${q}%`;
+    const results = [];
+
+    // 1. Tickets de Sistemas y Mantenimiento (ST- / MT-)
+    if (hasPermission(user, 'mantenimiento', db)) {
+      const tickets = db.prepare(`
+        SELECT m.id, m.prefijo, m.tipo_mantenimiento, m.estado, m.prioridad, m.descripcion,
+               p.nombre as pdv_nombre
+        FROM mantenimientos m
+        LEFT JOIN pdv p ON m.pdv_id = p.id
+        WHERE (LOWER(m.id) LIKE LOWER(?) OR LOWER(m.descripcion) LIKE LOWER(?) OR LOWER(COALESCE(p.nombre, '')) LIKE LOWER(?))
+        ORDER BY m.fecha_registro DESC
+        LIMIT 6
+      `).all(like, like, like);
+
+      for (const t of tickets) {
+        results.push({
+          id: `tk-${t.id}`,
+          category: t.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+          icon: t.prefijo === 'ST' ? '💻' : '🛠️',
+          code: t.id,
+          title: (t.descripcion || '').slice(0, 75),
+          subtitle: `${t.pdv_nombre || 'General'} · Prioridad ${t.prioridad || 'Media'}`,
+          badge: t.estado,
+          link: '/mantenimiento'
+        });
+      }
+    }
+
+    // 2. Equipos / Activos Fijos (EQ- / Serie / Sticker)
+    if (hasPermission(user, 'equipos', db)) {
+      const equipos = db.prepare(`
+        SELECT e.id, e.nombre, e.marca, e.modelo, e.serie, p.nombre as pdv_nombre
+        FROM equipos e
+        LEFT JOIN pdv p ON e.pdv_id = p.id
+        WHERE e.activo = 1
+          AND (
+            LOWER(e.id) LIKE LOWER(?)
+            OR LOWER(e.nombre) LIKE LOWER(?)
+            OR LOWER(COALESCE(e.serie, '')) LIKE LOWER(?)
+            OR LOWER(COALESCE(json_extract(e.datos_tecnicos, '$.sticker'), '')) LIKE LOWER(?)
+          )
+        LIMIT 6
+      `).all(like, like, like, like);
+
+      for (const eq of equipos) {
+        results.push({
+          id: `eq-${eq.id}`,
+          category: 'Equipos',
+          icon: '📷',
+          code: eq.id,
+          title: eq.nombre,
+          subtitle: `${eq.pdv_nombre || 'PDV'} · ${[eq.marca, eq.modelo, eq.serie].filter(Boolean).join(' / ')}`,
+          badge: 'Hoja de Vida',
+          link: `/equipos?id=${encodeURIComponent(eq.id)}`
+        });
+      }
+    }
+
+    // 3. Solicitudes de Soporte (TK-000XX)
+    if (hasPermission(user, 'solicitudes', db)) {
+      const cleanTk = q.replace(/^TK-0*/i, '');
+      let solSql = `
+        SELECT s.id, s.titulo, s.estado, s.urgencia, s.mantenimiento_id, p.nombre as pdv_nombre, a.nombre as area_nombre
+        FROM solicitudes_visita s
+        JOIN pdv p ON s.pdv_id = p.id
+        JOIN areas a ON s.area_id = a.id
+        WHERE (LOWER(s.titulo) LIKE LOWER(?) OR LOWER(s.descripcion) LIKE LOWER(?) OR LOWER(p.nombre) LIKE LOWER(?) OR CAST(s.id AS TEXT) = ?)
+      `;
+      const solParams = [like, like, like, cleanTk];
+      if (rolInt === 17) {
+        const dbUser = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
+        solSql += ' AND s.pdv_id = ?';
+        solParams.push(dbUser?.pdv_id || -1);
+      }
+      solSql += ' ORDER BY s.fecha_solicitud DESC LIMIT 5';
+
+      const solicitudes = db.prepare(solSql).all(...solParams);
+      for (const s of solicitudes) {
+        const tkCode = 'TK-' + String(s.id).padStart(5, '0');
+        results.push({
+          id: `sol-${s.id}`,
+          category: 'Solicitudes',
+          icon: '📨',
+          code: tkCode,
+          title: s.titulo,
+          subtitle: `${s.pdv_nombre} · ${s.area_nombre}${s.mantenimiento_id ? ` → ${s.mantenimiento_id}` : ''}`,
+          badge: s.estado,
+          link: '/solicitudes'
+        });
+      }
+    }
+
+    // 4. Puntos de Venta (PDV)
+    if (rolInt !== 17) {
+      const pdvs = db.prepare(`
+        SELECT p.id, p.nombre, c.nombre as ciudad_nombre, e.nombre as estado_nombre
+        FROM pdv p
+        JOIN ciudades c ON p.ciudad_id = c.id
+        LEFT JOIN estados_pdv e ON p.estado_id = e.id
+        WHERE p.activo = 1 AND (LOWER(p.nombre) LIKE LOWER(?) OR LOWER(c.nombre) LIKE LOWER(?))
+        LIMIT 5
+      `).all(like, like);
+
+      for (const p of pdvs) {
+        results.push({
+          id: `pdv-${p.id}`,
+          category: 'Puntos de Venta',
+          icon: '📍',
+          code: `PDV-${p.id}`,
+          title: p.nombre,
+          subtitle: p.ciudad_nombre,
+          badge: p.estado_nombre || 'Operando',
+          link: hasPermission(user, 'territorial', db) ? '/territorial' : '/calendario'
+        });
+      }
+    }
+
+    // 5. Usuarios (solo Admin / Jefaturas)
+    if (rolInt === 1 || hasPermission(user, 'admin', db)) {
+      const usuarios = db.prepare(`
+        SELECT u.id, u.nombre, u.email, r.nombre as rol_nombre
+        FROM users u
+        LEFT JOIN roles r ON u.rol_id = r.id
+        WHERE (u.deleted IS NULL OR u.deleted = 0)
+          AND (LOWER(u.nombre) LIKE LOWER(?) OR LOWER(u.email) LIKE LOWER(?))
+        LIMIT 5
+      `).all(like, like);
+
+      for (const u of usuarios) {
+        results.push({
+          id: `usr-${u.id}`,
+          category: 'Usuarios',
+          icon: '👤',
+          code: `USR-${u.id}`,
+          title: String(u.nombre || '').replace(/\|/g, '').trim(),
+          subtitle: `${u.email} · ${u.rol_nombre || 'Usuario'}`,
+          badge: 'Cuenta',
+          link: '/admin?tab=usuarios'
+        });
+      }
+    }
+
+    return NextResponse.json({ results });
+  } catch (error) {
+    console.error('Global search error:', error);
+    return NextResponse.json({ error: 'Error en búsqueda global' }, { status: 500 });
+  }
+}

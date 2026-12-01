@@ -50,6 +50,8 @@ export async function POST(request) {
 
     const valPermitido = permitido ? 1 : 0;
     const otorgadoPor = `${user.nombre || 'Administrador'} (ID: ${user.id})`;
+    const rolRow = db.prepare('SELECT nombre FROM roles WHERE id = ?').get(parseInt(rol_id));
+    const prevPerm = db.prepare('SELECT permitido FROM roles_permisos_adicionales WHERE rol_id = ? AND modulo = ?').get(parseInt(rol_id), modulo);
 
     db.prepare(`
       INSERT INTO roles_permisos_adicionales (rol_id, modulo, permitido, otorgado_por, updated_at)
@@ -59,6 +61,19 @@ export async function POST(request) {
         otorgado_por = excluded.otorgado_por,
         updated_at = CURRENT_TIMESTAMP
     `).run(parseInt(rol_id), modulo, valPermitido, otorgadoPor);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Roles y Permisos',
+      severidad: 'advertencia',
+      descripcion: `${valPermitido ? 'Habilitó' : 'Revocó'} permiso "${modulo}" para el rol ${rolRow?.nombre || '#' + rol_id}`,
+      registro_afectado: `ROL-${rol_id}`,
+      datos_antes: { rol: rolRow?.nombre || rol_id, modulo, permitido: prevPerm ? Boolean(prevPerm.permitido) : 'Por defecto' },
+      datos_despues: { rol: rolRow?.nombre || rol_id, modulo, permitido: Boolean(valPermitido) },
+      request
+    });
 
     return NextResponse.json({ success: true, message: 'Permiso modificado exitosamente' });
   } catch (error) {

@@ -40,6 +40,15 @@ export async function GET(request) {
 
       // If download requested, generate Excel
       if (action === 'download') {
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Exportar',
+          modulo: 'Equipos',
+          descripcion: `Descargó Excel de Acta de Entrega #${acta.id} (Receptor: ${acta.quien_recibe})`,
+          registro_afectado: `ACTA-${acta.id}`,
+          request
+        });
         return generateExcel(acta);
       }
 
@@ -131,9 +140,21 @@ export async function POST(request) {
       user.id
     );
 
+    const newActaId = Number(result.lastInsertRowid);
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Equipos',
+      descripcion: `Creó Acta de Entrega #${newActaId} para ${quienRecibe} (${ciudad || 'Sin ciudad'})`,
+      registro_afectado: `ACTA-${newActaId}`,
+      datos_despues: { id: newActaId, quien_recibe: quienRecibe, cedula, cargo, area, ciudad, cantidad_equipos: equipos.length },
+      request
+    });
+
     return NextResponse.json({ 
       message: 'Acta creada exitosamente',
-      id: Number(result.lastInsertRowid)
+      id: newActaId
     });
   } catch (error) {
     console.error('Acta Entrega POST error:', error);
@@ -182,6 +203,18 @@ export async function PUT(request) {
       parseInt(id)
     );
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Aprobar',
+      modulo: 'Equipos',
+      descripcion: `Firmó digitalmente el Acta de Entrega #${id} (Entregado por: ${nombreEntrega || user.nombre})`,
+      registro_afectado: `ACTA-${id}`,
+      datos_antes: { estado: acta.estado },
+      datos_despues: { estado: 'firmada', nombre_entrega: nombreEntrega || user.nombre },
+      request
+    });
+
     return NextResponse.json({ message: 'Acta firmada exitosamente' });
   } catch (error) {
     console.error('Acta Entrega PUT error:', error);
@@ -205,7 +238,19 @@ export async function DELETE(request) {
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
 
+    const prevActa = db.prepare('SELECT id, quien_recibe, cedula_recibe, ciudad, estado FROM actas_entrega WHERE id = ?').get(parseInt(id));
     db.prepare('DELETE FROM actas_entrega WHERE id = ?').run(parseInt(id));
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Equipos',
+      descripcion: `Eliminó el Acta de Entrega #${id}${prevActa ? ` (${prevActa.quien_recibe})` : ''}`,
+      registro_afectado: `ACTA-${id}`,
+      datos_antes: prevActa || { id: parseInt(id) },
+      request
+    });
     return NextResponse.json({ message: 'Acta eliminada' });
   } catch (error) {
     console.error('Acta Entrega DELETE error:', error);

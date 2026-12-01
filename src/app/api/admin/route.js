@@ -22,7 +22,7 @@ export async function POST(request) {
     }
 
     if (entity === 'user') {
-      const { nombre, email, password, rol_id, ciudad_id, pdv_id } = data;
+      const { nombre, email, password, rol_id, ciudad_id, pdv_id, firma } = data;
       if (!nombre || !email || !rol_id) {
         return NextResponse.json({ error: 'Campos obligatorios faltantes para el usuario' }, { status: 400 });
       }
@@ -49,19 +49,19 @@ export async function POST(request) {
 
       const passwordHash = bcrypt.hashSync(finalPassword, 10);
       const result = db.prepare(`
-        INSERT INTO users (nombre, email, password_hash, rol_id, ciudad_id, pdv_id, debe_cambiar_password)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(nombre, email, passwordHash, parseInt(rol_id), ciudad_id ? parseInt(ciudad_id) : null, pdv_id ? parseInt(pdv_id) : null, debeCambiar);
+        INSERT INTO users (nombre, email, password_hash, rol_id, ciudad_id, pdv_id, debe_cambiar_password, firma)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(nombre, email, passwordHash, parseInt(rol_id), ciudad_id ? parseInt(ciudad_id) : null, pdv_id ? parseInt(pdv_id) : null, debeCambiar, firma || null);
       
       const { logAudit } = require('@/lib/audit');
       logAudit({
-        usuario: user.nombre,
-        rol: user.rol_id === 1 ? 'Administrador' : 'Usuario',
-        accion: 'CREATE USER',
-        modulo: 'Administración',
+        user,
+        accion: 'Crear',
+        modulo: 'Usuarios',
         descripcion: `Creó un nuevo usuario: ${nombre} (${email})`,
         registro_afectado: 'USR-' + result.lastInsertRowid,
-        request: request
+        datos_despues: { id: result.lastInsertRowid, nombre, email, rol_id: parseInt(rol_id), ciudad_id: ciudad_id || null, pdv_id: pdv_id || null },
+        request
       });
       return NextResponse.json({ 
         id: result.lastInsertRowid, 
@@ -81,6 +81,16 @@ export async function POST(request) {
         VALUES (?, ?, ?, ?, ?, 1)
       `).run(nombre, parseInt(ciudad_id), direccion || '', hora_apertura || '08:00', hora_cierre || '22:00');
       
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Administración',
+        descripcion: `Creó nuevo Punto de Venta: ${nombre}`,
+        registro_afectado: 'PDV-' + result.lastInsertRowid,
+        datos_despues: { id: result.lastInsertRowid, nombre, ciudad_id: parseInt(ciudad_id), direccion, hora_apertura, hora_cierre },
+        request
+      });
       return NextResponse.json({ id: result.lastInsertRowid, message: 'Punto de Venta creado exitosamente' });
     }
 
@@ -96,6 +106,16 @@ export async function POST(request) {
       }
 
       const result = db.prepare('INSERT INTO ciudades (nombre) VALUES (?)').run(nombre);
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Administración',
+        descripcion: `Registró nueva ciudad: ${nombre}`,
+        registro_afectado: 'CIU-' + result.lastInsertRowid,
+        datos_despues: { id: result.lastInsertRowid, nombre },
+        request
+      });
       return NextResponse.json({ id: result.lastInsertRowid, message: 'Ciudad creada exitosamente' });
     }
 
@@ -107,6 +127,16 @@ export async function POST(request) {
 
       const result = db.prepare('INSERT INTO areas (nombre, descripcion, color) VALUES (?, ?, ?)')
         .run(nombre, descripcion || '', color || '#8B6914');
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Administración',
+        descripcion: `Creó nueva área funcional: ${nombre}`,
+        registro_afectado: 'AREA-' + result.lastInsertRowid,
+        datos_despues: { id: result.lastInsertRowid, nombre, descripcion },
+        request
+      });
       return NextResponse.json({ id: result.lastInsertRowid, message: 'Área creada exitosamente' });
     }
 
@@ -118,6 +148,16 @@ export async function POST(request) {
 
       const result = db.prepare('INSERT INTO tipos_visita (area_id, nombre) VALUES (?, ?)')
         .run(parseInt(area_id), nombre);
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Administración',
+        descripcion: `Creó tipo de visita "${nombre}" (Área #${area_id})`,
+        registro_afectado: 'TV-' + result.lastInsertRowid,
+        datos_despues: { id: result.lastInsertRowid, area_id: parseInt(area_id), nombre },
+        request
+      });
       return NextResponse.json({ id: result.lastInsertRowid, message: 'Tipo de visita creado exitosamente' });
     }
 
@@ -149,21 +189,24 @@ export async function PUT(request) {
     }
 
     if (entity === 'user') {
+      const prevUser = db.prepare('SELECT id, nombre, email, rol_id, ciudad_id, pdv_id, activo FROM users WHERE id = ?').get(id);
       if ('activo' in data) {
         db.prepare('UPDATE users SET activo = ? WHERE id = ?').run(data.activo ? 1 : 0, id);
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre,
-          rol: user.rol_id === 1 ? 'Administrador' : 'Usuario',
-          accion: 'UPDATE USER STATUS',
-          modulo: 'Administración',
-          descripcion: `Cambió el estado del usuario ID ${id} a ${data.activo ? 'Activo' : 'Inactivo'}`,
+          user,
+          accion: 'Editar',
+          modulo: 'Usuarios',
+          severidad: data.activo ? 'info' : 'advertencia',
+          descripcion: `Cambió el estado del usuario ${prevUser?.nombre || '#' + id} a ${data.activo ? 'Activo' : 'Inactivo'}`,
           registro_afectado: 'USR-' + id,
-          request: request
+          datos_antes: prevUser ? { activo: Boolean(prevUser.activo), nombre: prevUser.nombre } : null,
+          datos_despues: { activo: Boolean(data.activo), nombre: prevUser?.nombre },
+          request
         });
         return NextResponse.json({ message: 'Estado del usuario actualizado' });
       } else {
-        const { nombre, email, rol_id, ciudad_id, pdv_id, password } = data;
+        const { nombre, email, rol_id, ciudad_id, pdv_id, password, firma } = data;
         if (!nombre || !email || !rol_id) {
           return NextResponse.json({ error: 'Nombre, email y rol son requeridos' }, { status: 400 });
         }
@@ -195,23 +238,42 @@ export async function PUT(request) {
           `).run(nombre, email, parseInt(rol_id), ciudad_id ? parseInt(ciudad_id) : null, pdv_id ? parseInt(pdv_id) : null, id);
         }
 
+        if (firma !== undefined) {
+          db.prepare('UPDATE users SET firma = ? WHERE id = ?').run(firma || null, id);
+        }
+
         const { logAudit } = require('@/lib/audit');
         logAudit({
-          usuario: user.nombre,
-          rol: user.rol_id === 1 ? 'Administrador' : 'Usuario',
-          accion: 'UPDATE USER',
-          modulo: 'Administración',
-          descripcion: `Actualizó el usuario ID ${id}: ${nombre} (${email})`,
+          user,
+          accion: 'Editar',
+          modulo: 'Usuarios',
+          severidad: (prevUser && Number(prevUser.rol_id) !== Number(rol_id)) || password ? 'advertencia' : 'info',
+          descripcion: `Actualizó datos del usuario ${nombre} (${email})${password ? ' [incluye cambio de contraseña]' : ''}`,
           registro_afectado: 'USR-' + id,
-          request: request
+          datos_antes: prevUser ? { nombre: prevUser.nombre, email: prevUser.email, rol_id: prevUser.rol_id, ciudad_id: prevUser.ciudad_id, pdv_id: prevUser.pdv_id } : null,
+          datos_despues: { nombre, email, rol_id: parseInt(rol_id), ciudad_id: ciudad_id ? parseInt(ciudad_id) : null, pdv_id: pdv_id ? parseInt(pdv_id) : null, password_cambiado: Boolean(password) },
+          request
         });
         return NextResponse.json({ message: 'Usuario actualizado exitosamente' });
       }
     }
 
     if (entity === 'pdv') {
+      const prevPdv = db.prepare('SELECT id, nombre, ciudad_id, direccion, hora_apertura, hora_cierre, activo FROM pdv WHERE id = ?').get(id);
       if ('activo' in data) {
         db.prepare('UPDATE pdv SET activo = ? WHERE id = ?').run(data.activo ? 1 : 0, id);
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: 'Administración',
+          severidad: data.activo ? 'info' : 'advertencia',
+          descripcion: `Cambió estado del PDV ${prevPdv?.nombre || '#' + id} a ${data.activo ? 'Activo' : 'Inactivo'}`,
+          registro_afectado: 'PDV-' + id,
+          datos_antes: prevPdv ? { activo: Boolean(prevPdv.activo) } : null,
+          datos_despues: { activo: Boolean(data.activo) },
+          request
+        });
         return NextResponse.json({ message: 'Estado del PDV actualizado' });
       } else {
         const { nombre, ciudad_id, direccion, hora_apertura, hora_cierre } = data;
@@ -224,6 +286,18 @@ export async function PUT(request) {
           SET nombre = ?, ciudad_id = ?, direccion = ?, hora_apertura = ?, hora_cierre = ?
           WHERE id = ?
         `).run(nombre, parseInt(ciudad_id), direccion || '', hora_apertura || '08:00', hora_cierre || '22:00', id);
+
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: 'Administración',
+          descripcion: `Actualizó Punto de Venta ${nombre}`,
+          registro_afectado: 'PDV-' + id,
+          datos_antes: prevPdv || null,
+          datos_despues: { id: Number(id), nombre, ciudad_id: parseInt(ciudad_id), direccion: direccion || '', hora_apertura: hora_apertura || '08:00', hora_cierre: hora_cierre || '22:00' },
+          request
+        });
 
         return NextResponse.json({ message: 'Punto de Venta actualizado exitosamente' });
       }
@@ -281,28 +355,30 @@ export async function DELETE(request) {
       
       try {
         const { logAudit } = require('@/lib/audit');
+        const prevUser = db.prepare('SELECT id, nombre, email, rol_id FROM users WHERE id = ?').get(id);
         if (force) {
           db.prepare("UPDATE users SET deleted = 1, activo = 0, email = email || '_deleted_' || id WHERE id = ?").run(id);
           logAudit({
-            usuario: user.nombre,
-            rol: user.rol_id === 1 ? 'Administrador' : 'Usuario',
-            accion: 'FORCE DELETE USER',
-            modulo: 'Administración',
-            descripcion: `Forzó la eliminación del usuario ID ${id}`,
+            user,
+            accion: 'Eliminar',
+            modulo: 'Usuarios',
+            descripcion: `Forzó baja lógica del usuario ${prevUser?.nombre || '#' + id} (${prevUser?.email || ''})`,
             registro_afectado: 'USR-' + id,
-            request: request
+            datos_antes: prevUser || { id },
+            datos_despues: { activo: 0, deleted: 1 },
+            request
           });
           return NextResponse.json({ message: 'Usuario eliminado (simuladamente) exitosamente' });
         } else {
           db.prepare('DELETE FROM users WHERE id = ?').run(id);
           logAudit({
-            usuario: user.nombre,
-            rol: user.rol_id === 1 ? 'Administrador' : 'Usuario',
-            accion: 'DELETE USER',
-            modulo: 'Administración',
-            descripcion: `Eliminó físicamente al usuario ID ${id}`,
+            user,
+            accion: 'Eliminar',
+            modulo: 'Usuarios',
+            descripcion: `Eliminó físicamente al usuario ${prevUser?.nombre || '#' + id} (${prevUser?.email || ''})`,
             registro_afectado: 'USR-' + id,
-            request: request
+            datos_antes: prevUser || { id },
+            request
           });
           return NextResponse.json({ message: 'Usuario eliminado exitosamente' });
         }
@@ -319,7 +395,18 @@ export async function DELETE(request) {
 
     if (entity === 'pdv') {
       try {
+        const prevPdv = db.prepare('SELECT id, nombre, ciudad_id, direccion FROM pdv WHERE id = ?').get(id);
         db.prepare('DELETE FROM pdv WHERE id = ?').run(id);
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Eliminar',
+          modulo: 'Administración',
+          descripcion: `Eliminó el Punto de Venta ${prevPdv?.nombre || '#' + id}`,
+          registro_afectado: 'PDV-' + id,
+          datos_antes: prevPdv || { id },
+          request
+        });
         return NextResponse.json({ message: 'Punto de Venta eliminado exitosamente' });
       } catch (err) {
         if (err.message.includes('FOREIGN KEY')) {

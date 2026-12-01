@@ -19,17 +19,24 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
 
-// Custom Interactive Signature Pad Component using HTML5 Canvas
-function SignaturePad({ onSave, onClear, label, value }) {
+// Custom Interactive Signature Pad Component (Drawing + PNG Transparent Upload)
+function SignaturePad({ onSave, onClear, label, value, initialSignature }) {
   const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
   const isDrawing = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
-  const [signatureData, setSignatureData] = useState(value || '');
+  const [padMode, setPadMode] = useState('draw'); // 'draw' | 'upload'
+  const [uploadedPreview, setUploadedPreview] = useState('');
+  const [cleanWhiteBg, setCleanWhiteBg] = useState(true);
+  const [uploadErr, setUploadErr] = useState('');
+  const propSig = value !== undefined ? value : (initialSignature || '');
+  const [signatureData, setSignatureData] = useState(propSig);
 
   useEffect(() => {
-    setSignatureData(value || '');
-  }, [value]);
+    setSignatureData(value !== undefined ? value : (initialSignature || ''));
+  }, [value, initialSignature]);
 
   useEffect(() => {
     if (isOpen) {
@@ -43,28 +50,21 @@ function SignaturePad({ onSave, onClear, label, value }) {
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || padMode !== 'draw') return;
     const timer = setTimeout(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
-      ctx.strokeStyle = '#2C1810';
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
       const rect = canvas.getBoundingClientRect();
       canvas.width = rect.width || canvas.offsetWidth || 500;
-      canvas.height = rect.height || canvas.offsetHeight || 250;
+      canvas.height = rect.height || canvas.offsetHeight || 220;
       ctx.strokeStyle = '#2C1810';
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
       const preventDefault = (e) => {
-        if (e.target === canvas) {
-          e.preventDefault();
-        }
+        if (e.target === canvas) e.preventDefault();
       };
 
       const handleTouchStart = (e) => {
@@ -83,10 +83,8 @@ function SignaturePad({ onSave, onClear, label, value }) {
         ctx.stroke();
       };
 
-      const handleTouchEnd = (e) => {
-        if (isDrawing.current) {
-          isDrawing.current = false;
-        }
+      const handleTouchEnd = () => {
+        isDrawing.current = false;
       };
 
       canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -100,25 +98,18 @@ function SignaturePad({ onSave, onClear, label, value }) {
         canvas.removeEventListener('touchend', handleTouchEnd);
         canvas.removeEventListener('gesturestart', preventDefault);
       };
-    }, 150);
+    }, 120);
     return () => clearTimeout(timer);
-  }, [isOpen]);
+  }, [isOpen, padMode]);
 
   const getCoordinates = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
-
     if (e.touches && e.touches.length > 0) {
-      return {
-        x: e.touches[0].clientX - rect.left,
-        y: e.touches[0].clientY - rect.top
-      };
+      return { x: e.touches[0].clientX - rect.left, y: e.touches[0].clientY - rect.top };
     }
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
-    };
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
   const startDrawing = (e) => {
@@ -144,9 +135,7 @@ function SignaturePad({ onSave, onClear, label, value }) {
   };
 
   const stopDrawing = () => {
-    if (isDrawing.current) {
-      isDrawing.current = false;
-    }
+    isDrawing.current = false;
   };
 
   const clearCanvas = () => {
@@ -163,20 +152,43 @@ function SignaturePad({ onSave, onClear, label, value }) {
     fetch('/api/auth/me')
       .then(res => res.json())
       .then(data => {
-        if (data?.user?.firma) {
-          setSavedSignature(data.user.firma);
-        }
+        if (data?.user?.firma) setSavedSignature(data.user.firma);
       })
       .catch(console.error);
+
+    const onSigUpdated = (e) => setSavedSignature(e.detail || null);
+    window.addEventListener('signature-updated', onSigUpdated);
+    return () => window.removeEventListener('signature-updated', onSigUpdated);
   }, []);
 
-  const saveSignature = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  const handleUploadFile = async (file) => {
+    if (!file) return;
+    setUploadErr('');
+    try {
+      const pngUrl = await processSignatureImageFile(file, { removeWhiteBg: cleanWhiteBg });
+      setUploadedPreview(pngUrl);
+    } catch (err) {
+      setUploadErr(err.message || 'No se pudo procesar la imagen');
+    }
+  };
 
-    const dataUrl = canvas.toDataURL();
-    
-    if (saveAsDefault) {
+  const saveSignature = async () => {
+    setUploadErr('');
+    let dataUrl = '';
+
+    if (padMode === 'upload') {
+      if (!uploadedPreview) {
+        setUploadErr('Selecciona o arrastra una imagen PNG primero.');
+        return;
+      }
+      dataUrl = uploadedPreview;
+    } else {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      dataUrl = trimSignatureCanvas(canvas, 8) || canvas.toDataURL('image/png');
+    }
+
+    if (saveAsDefault && dataUrl) {
       try {
         await fetch('/api/auth/firma', {
           method: 'POST',
@@ -184,39 +196,49 @@ function SignaturePad({ onSave, onClear, label, value }) {
           body: JSON.stringify({ firma: dataUrl })
         });
         setSavedSignature(dataUrl);
+        window.dispatchEvent(new CustomEvent('signature-updated', { detail: dataUrl }));
       } catch (err) {
         console.error('Error saving default signature:', err);
       }
     }
 
     setSignatureData(dataUrl);
-    onSave(dataUrl);
+    onSave?.(dataUrl);
     setIsOpen(false);
   };
 
   const loadSavedSignature = () => {
     if (savedSignature) {
       setSignatureData(savedSignature);
-      onSave(savedSignature);
+      onSave?.(savedSignature);
       setIsOpen(false);
     }
   };
 
   const handleClear = () => {
     setSignatureData('');
-    onClear();
+    setUploadedPreview('');
+    if (onClear) onClear();
+    else onSave?.('');
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px' }}>
-      <label style={{ fontSize: '0.82rem', fontWeight: 600, color: '#4A2518' }}>{label}</label>
+      {label && <label style={{ fontSize: '0.82rem', fontWeight: 600, color: '#4A2518' }}>{label}</label>}
 
       {signatureData ? (
-        <div style={{ border: '1px solid #E8DDD4', borderRadius: '8px', padding: '10px', background: '#FAF6F0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-          <img src={signatureData} alt="Firma capturada" style={{ maxHeight: '80px', maxWidth: '100%' }} />
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="button" onClick={() => setIsOpen(true)} style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', cursor: 'pointer' }}>
-              ✏️ Cambiar Firma
+        <div style={{
+          border: '1px solid #E8DDD4', borderRadius: '8px', padding: '10px',
+          background: 'repeating-conic-gradient(#F8FAFC 0% 25%, #FFFFFF 0% 50%) 50% / 14px 14px',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px'
+        }}>
+          <img src={signatureData} alt="Firma capturada" style={{ maxHeight: '80px', maxWidth: '100%', objectFit: 'contain' }} />
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button type="button" onClick={() => { setPadMode('draw'); setIsOpen(true); }} style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', cursor: 'pointer' }}>
+              ✍️ Dibujar
+            </button>
+            <button type="button" onClick={() => { setPadMode('upload'); setIsOpen(true); }} style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', cursor: 'pointer' }}>
+              📁 Subir PNG
             </button>
             <button type="button" onClick={handleClear} style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '6px', border: 'none', background: '#FEE2E2', color: '#991B1B', cursor: 'pointer' }}>
               🗑️ Limpiar
@@ -224,13 +246,16 @@ function SignaturePad({ onSave, onClear, label, value }) {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button type="button" onClick={() => setIsOpen(true)} style={{ flex: 1, padding: '10px 14px', fontSize: '0.82rem', borderRadius: '8px', border: '1.5px dashed #6B3A2A', background: '#FFF', color: '#6B3A2A', fontWeight: 600, cursor: 'pointer', textAlign: 'center' }}>
-            ✍️ Dibujar Firma
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => { setPadMode('draw'); setIsOpen(true); }} style={{ flex: 1, minWidth: '120px', padding: '10px 12px', fontSize: '0.8rem', borderRadius: '8px', border: '1.5px dashed #6B3A2A', background: '#FFF', color: '#6B3A2A', fontWeight: 700, cursor: 'pointer', textAlign: 'center' }}>
+            ✍️ Dibujar
+          </button>
+          <button type="button" onClick={() => { setPadMode('upload'); setIsOpen(true); }} style={{ flex: 1, minWidth: '120px', padding: '10px 12px', fontSize: '0.8rem', borderRadius: '8px', border: '1.5px solid #D1C7BD', background: '#FAF6F0', color: '#3D2314', fontWeight: 700, cursor: 'pointer', textAlign: 'center' }}>
+            📁 Subir PNG
           </button>
           {savedSignature && (
-            <button type="button" onClick={loadSavedSignature} style={{ flex: 1, padding: '10px 14px', fontSize: '0.82rem', borderRadius: '8px', border: '1.5px solid #6B3A2A', background: '#6B3A2A', color: '#FFF', fontWeight: 600, cursor: 'pointer', textAlign: 'center' }}>
-              ✒️ Cargar mi firma
+            <button type="button" onClick={loadSavedSignature} style={{ flex: 1, minWidth: '130px', padding: '10px 12px', fontSize: '0.8rem', borderRadius: '8px', border: '1.5px solid #6B3A2A', background: '#6B3A2A', color: '#FFF', fontWeight: 700, cursor: 'pointer', textAlign: 'center' }}>
+              ✒️ Usar mi firma
             </button>
           )}
         </div>
@@ -238,39 +263,117 @@ function SignaturePad({ onSave, onClear, label, value }) {
 
       {isOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 999999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
-          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '520px', overflow: 'hidden', boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h4 style={{ margin: 0, color: '#2C1810' }}>✍️ Dibujar Firma</h4>
+          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '530px', overflow: 'hidden', boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }}>
+            <div style={{ padding: '15px 20px', borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h4 style={{ margin: 0, color: '#2C1810' }}>✒️ Capturar Firma Digital</h4>
               <button type="button" onClick={() => setIsOpen(false)} style={{ border: 'none', background: 'transparent', fontSize: '1.5rem', cursor: 'pointer' }}>×</button>
             </div>
-            <div style={{ padding: '20px' }}>
-              <p style={{ margin: '0 0 10px', fontSize: '0.8rem', color: '#666' }}>Por favor dibuje su firma dentro del recuadro:</p>
-              <div style={{ border: '2px dashed #6B3A2A', borderRadius: '8px', background: '#FDFBF7', height: '220px', overflow: 'hidden' }}>
-                <canvas
-                  ref={canvasRef}
-                  onMouseDown={startDrawing}
-                  onMouseMove={draw}
-                  onMouseUp={stopDrawing}
-                  onMouseLeave={stopDrawing}
-                  style={{ width: '100%', height: '100%', cursor: 'crosshair', touchAction: 'none' }}
-                />
+
+            <div style={{ padding: '16px 20px' }}>
+              <div style={{ display: 'flex', gap: '6px', background: '#FAF6F0', padding: '4px', borderRadius: '9px', marginBottom: '14px', border: '1px solid #E5D8CC' }}>
+                <button
+                  type="button"
+                  onClick={() => { setPadMode('draw'); setUploadErr(''); }}
+                  style={{ flex: 1, padding: '7px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, background: padMode === 'draw' ? '#3D2314' : 'transparent', color: padMode === 'draw' ? '#fff' : '#4A2518' }}
+                >
+                  ✍️ Dibujar en Pantalla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPadMode('upload'); setUploadErr(''); }}
+                  style={{ flex: 1, padding: '7px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, background: padMode === 'upload' ? '#3D2314' : 'transparent', color: padMode === 'upload' ? '#fff' : '#4A2518' }}
+                >
+                  📁 Subir PNG Transparente
+                </button>
               </div>
-              <div style={{ marginTop: '15px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#4b5563' }}>
-                  <input 
-                    type="checkbox" 
-                    checked={saveAsDefault} 
-                    onChange={(e) => setSaveAsDefault(e.target.checked)} 
+
+              {padMode === 'draw' ? (
+                <>
+                  <p style={{ margin: '0 0 8px', fontSize: '0.78rem', color: '#666' }}>Dibuja la firma dentro del recuadro (se guardará en PNG transparente):</p>
+                  <div style={{ border: '2px dashed #6B3A2A', borderRadius: '8px', background: '#FDFBF7', height: '210px', overflow: 'hidden' }}>
+                    <canvas
+                      ref={canvasRef}
+                      onMouseDown={startDrawing}
+                      onMouseMove={draw}
+                      onMouseUp={stopDrawing}
+                      onMouseLeave={stopDrawing}
+                      style={{ width: '100%', height: '100%', cursor: 'crosshair', touchAction: 'none' }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const f = e.dataTransfer?.files?.[0];
+                      if (f) handleUploadFile(f);
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{
+                      minHeight: '165px', border: '2px dashed #6B3A2A', borderRadius: '10px',
+                      background: 'repeating-conic-gradient(#F1F5F9 0% 25%, #FFFFFF 0% 50%) 50% / 16px 16px',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                      padding: '16px', cursor: 'pointer', textAlign: 'center', gap: '8px'
+                    }}
+                  >
+                    {uploadedPreview ? (
+                      <>
+                        <img src={uploadedPreview} alt="Firma PNG" style={{ maxHeight: '105px', maxWidth: '100%', objectFit: 'contain' }} />
+                        <span style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 700 }}>✓ Imagen cargada (clic para elegir otra)</span>
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: '1.9rem' }}>📁</span>
+                        <strong style={{ fontSize: '0.84rem', color: '#2C1810' }}>Haz clic o arrastra tu firma en PNG transparente</strong>
+                        <span style={{ fontSize: '0.74rem', color: '#64748B' }}>Soporta PNG con fondo transparente, WEBP o JPG</span>
+                      </>
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={cleanWhiteBg} onChange={e => setCleanWhiteBg(e.target.checked)} />
+                    Convertir fondo blanco a transparente automáticamente
+                  </label>
+                </div>
+              )}
+
+              {uploadErr && (
+                <div style={{ marginTop: '10px', padding: '7px 10px', borderRadius: '7px', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.78rem' }}>
+                  ⚠️ {uploadErr}
+                </div>
+              )}
+
+              <div style={{ marginTop: '12px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13.5px', color: '#4b5563', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={saveAsDefault}
+                    onChange={(e) => setSaveAsDefault(e.target.checked)}
                     style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                   />
-                  Guardar como mi firma predeterminada
+                  Guardar como mi firma predeterminada del usuario
                 </label>
               </div>
             </div>
+
             <div style={{ padding: '12px 20px', background: '#f9f9f9', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button type="button" onClick={clearCanvas} style={{ padding: '6px 14px', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', fontSize: '0.8rem', cursor: 'pointer' }}>
-                🧹 Limpiar
-              </button>
+              {padMode === 'draw' ? (
+                <button type="button" onClick={clearCanvas} style={{ padding: '6px 14px', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', fontSize: '0.8rem', cursor: 'pointer' }}>
+                  🧹 Limpiar
+                </button>
+              ) : <span />}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" onClick={() => setIsOpen(false)} style={{ padding: '6px 14px', borderRadius: '6px', border: '1px solid #ccc', background: '#fff', fontSize: '0.8rem', cursor: 'pointer' }}>
                   Cancelar

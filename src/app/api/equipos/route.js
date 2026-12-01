@@ -227,6 +227,17 @@ export async function POST(request) {
         proximo_mantenimiento || null
       );
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Equipos',
+        descripcion: `Registró nuevo equipo ${cleanedId} (${nombre}) en PDV #${pdv_id}`,
+        registro_afectado: cleanedId,
+        datos_despues: { id: cleanedId, nombre, pdv_id: parseInt(pdv_id), marca, modelo, serie, proximo_mantenimiento },
+        request
+      });
+
       return NextResponse.json({ message: 'Equipo registrado exitosamente' });
     }
 
@@ -286,6 +297,17 @@ export async function POST(request) {
       }
     }
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Equipos',
+      descripcion: `Registró mantenimiento en ficha técnica del equipo ${equipo_id} (próx: ${proximo_mantenimiento})`,
+      registro_afectado: equipo_id,
+      datos_despues: { equipo_id, ultimo_mantenimiento: hoy, proximo_mantenimiento, observaciones },
+      request
+    });
+
     return NextResponse.json({
       message: 'Mantenimiento registrado exitosamente',
       ultimo_mantenimiento: hoy,
@@ -318,10 +340,12 @@ export async function PUT(request) {
     }
 
     // Verify if it exists
-    const existing = db.prepare('SELECT id FROM equipos WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM equipos WHERE id = ?').get(id);
     if (!existing) {
       return NextResponse.json({ error: 'El equipo no existe' }, { status: 404 });
     }
+
+    const nextActivo = activo !== undefined ? parseInt(activo) : 1;
 
     db.prepare(`
       UPDATE equipos 
@@ -334,9 +358,23 @@ export async function PUT(request) {
       modelo || null,
       serie || null,
       datos_tecnicos || '{}',
-      activo !== undefined ? parseInt(activo) : 1,
+      nextActivo,
       id
     );
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: nextActivo === 0 && existing.activo === 1 ? 'Eliminar' : 'Editar',
+      modulo: 'Equipos',
+      descripcion: nextActivo === 0 && existing.activo === 1
+        ? `Desactivó/dio de baja el equipo ${id} (${nombre})`
+        : `Actualizó ficha técnica del equipo ${id} (${nombre})`,
+      registro_afectado: id,
+      datos_antes: { nombre: existing.nombre, pdv_id: existing.pdv_id, marca: existing.marca, modelo: existing.modelo, serie: existing.serie, activo: existing.activo },
+      datos_despues: { nombre, pdv_id: parseInt(pdv_id), marca: marca || null, modelo: modelo || null, serie: serie || null, activo: nextActivo },
+      request
+    });
 
     return NextResponse.json({ message: 'Equipo actualizado exitosamente' });
   } catch (error) {

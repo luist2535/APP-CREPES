@@ -71,9 +71,55 @@ function getDb() {
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN fecha_aprobacion DATETIME'); } catch (e) {}
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN pdv_id INTEGER'); } catch (e) {}
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN categoria_id INTEGER'); } catch (e) {}
+    try { db.exec('ALTER TABLE solicitudes_visita ADD COLUMN mantenimiento_id TEXT'); } catch (e) {}
     try { db.exec('ALTER TABLE archivos_repositorio ADD COLUMN tipo_documento TEXT'); } catch (e) {}
     try { db.exec("UPDATE users SET nombre = TRIM(REPLACE(nombre, '|', '')) WHERE nombre LIKE '%|%'"); } catch (e) {}
     try { db.exec("UPDATE audit_logs SET usuario = TRIM(REPLACE(usuario, '|', '')) WHERE usuario LIKE '%|%'"); } catch (e) {}
+
+    // ── Bitácora de auditoría: esquema ampliado ──
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          usuario TEXT NOT NULL,
+          rol TEXT NOT NULL,
+          accion TEXT NOT NULL,
+          modulo TEXT NOT NULL,
+          descripcion TEXT NOT NULL,
+          registro_afectado TEXT,
+          ip TEXT,
+          dispositivo TEXT,
+          fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      try { db.exec("ALTER TABLE audit_logs ADD COLUMN severidad TEXT DEFAULT 'info'"); } catch (e) {}
+      try { db.exec('ALTER TABLE audit_logs ADD COLUMN datos_antes TEXT'); } catch (e) {}
+      try { db.exec('ALTER TABLE audit_logs ADD COLUMN datos_despues TEXT'); } catch (e) {}
+      try { db.exec('ALTER TABLE audit_logs ADD COLUMN usuario_id INTEGER'); } catch (e) {}
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_audit_fecha ON audit_logs(fecha);
+        CREATE INDEX IF NOT EXISTS idx_audit_usuario ON audit_logs(usuario);
+        CREATE INDEX IF NOT EXISTS idx_audit_modulo ON audit_logs(modulo);
+        CREATE INDEX IF NOT EXISTS idx_audit_accion ON audit_logs(accion);
+        CREATE INDEX IF NOT EXISTS idx_audit_severidad ON audit_logs(severidad);
+        CREATE INDEX IF NOT EXISTS idx_audit_registro ON audit_logs(registro_afectado);
+        CREATE TABLE IF NOT EXISTS audit_logs_archive (
+          id INTEGER PRIMARY KEY,
+          usuario TEXT, rol TEXT, accion TEXT, modulo TEXT, descripcion TEXT,
+          registro_afectado TEXT, ip TEXT, dispositivo TEXT, fecha DATETIME,
+          severidad TEXT, datos_antes TEXT, datos_despues TEXT, usuario_id INTEGER,
+          archivado_en DATETIME DEFAULT (datetime('now', 'localtime'))
+        );
+      `);
+      // Backfill de severidad para registros antiguos (una sola vez: los que quedaron en NULL)
+      db.exec(`
+        UPDATE audit_logs SET severidad = CASE
+          WHEN lower(accion) LIKE '%eliminar%' OR lower(accion) LIKE '%delete%' OR lower(accion) LIKE '%fallido%' THEN 'critico'
+          WHEN lower(accion) LIKE '%rechaz%' OR lower(accion) LIKE '%exportar%' OR lower(accion) LIKE '%update user%' OR lower(accion) LIKE '%permis%' THEN 'advertencia'
+          ELSE 'info' END
+        WHERE severidad IS NULL
+      `);
+    } catch (e) { console.error('[AUDIT MIGRATION]', e.message); }
 
     // ── Tablas de seguridad ──
 

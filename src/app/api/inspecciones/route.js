@@ -92,6 +92,17 @@ export async function POST(request) {
       ticketsCreados.push(id);
     }
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: ticketsCreados.some(t => t.startsWith('ST-')) ? 'Sistemas' : 'Mantenimiento',
+      descripcion: `Registró inspección (${tipo_inspeccion}) generando ${ticketsCreados.length} ticket(s): ${ticketsCreados.join(', ')}`,
+      registro_afectado: ticketsCreados[0] || `INSP-${inspeccion_id}`,
+      datos_despues: { inspeccion_id, tipo_inspeccion, fecha_inspeccion, tickets_creados: ticketsCreados },
+      request
+    });
+
     return NextResponse.json({
       inspeccion_id,
       tickets_creados: ticketsCreados,

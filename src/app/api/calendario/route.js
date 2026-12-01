@@ -20,15 +20,15 @@ export async function GET(request) {
   try {
     const { getUserFromRequest } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
-    
+
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
-    
+
     const db = getDb();
     const { searchParams } = new URL(request.url);
     const pdvId = searchParams.get('pdv_id');
     const fecha = searchParams.get('fecha'); // Format: YYYY-MM-DD
-    
+
     let query = `
       SELECT e.*, p.nombre as pdv_nombre, c.nombre as ciudad_nombre, u.nombre as usuario_nombre,
              a.nombre as area_nombre, a.color as area_color
@@ -62,14 +62,14 @@ export async function GET(request) {
         params.push(pdvId);
       }
     }
-    
+
     if (fecha) {
       query += ' AND e.fecha = ?';
       params.push(fecha);
     }
-    
+
     query += ' ORDER BY e.fecha ASC, e.hora_inicio ASC';
-    
+
     const eventos = db.prepare(query).all(...params);
     return NextResponse.json({ eventos });
   } catch (error) {
@@ -83,24 +83,24 @@ export async function POST(request) {
     const { getUserFromRequest } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { sendNotificationEmail } = require('@/lib/email');
-    
+
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
-    
+
     const rolInt = parseInt(user.rol_id);
     if (rolInt === 17 || rolInt === 8) {
       return NextResponse.json({ error: 'No autorizado para programar visitas' }, { status: 403 });
     }
 
     const body = await request.json();
-    const { 
-      pdv_id, titulo, descripcion, fecha, hora_inicio, hora_fin, 
-      tipo_evento, area_id, tipo_visita_id, plantilla_id, 
+    const {
+      pdv_id, titulo, descripcion, fecha, hora_inicio, hora_fin,
+      tipo_evento, area_id, tipo_visita_id, plantilla_id,
       solicitud_id, campos_personalizados,
       override_justificacion, // provided when a chief confirms a conflict override
       categoria_id
     } = body;
-    
+
     if (!pdv_id || !titulo || !fecha || !hora_inicio || !hora_fin || !area_id) {
       return NextResponse.json(
         { error: 'PDV, título, fecha, hora de inicio/fin y área son requeridos' },
@@ -122,7 +122,7 @@ export async function POST(request) {
         { status: 400 }
       );
     }
-    
+
     const db = getDb();
     const canOverride = OVERRIDE_ROLES.includes(rolInt);
 
@@ -187,7 +187,7 @@ export async function POST(request) {
       } else {
         responsableUser = db.prepare('SELECT id, nombre, email FROM users WHERE rol_id = ? AND activo = 1 LIMIT 1').get(auxRolId);
       }
-      
+
       if (responsableUser) {
         responsableId = responsableUser.id;
       }
@@ -267,7 +267,7 @@ export async function POST(request) {
               </div>
             </div>
           `
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       // Notificar al usuario del Punto de Venta ÚNICAMENTE si es Mantenimiento (3) o Sistemas (7) — NUNCA Calidad (4)
@@ -290,7 +290,7 @@ export async function POST(request) {
                   </div>
                 </div>
               `
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
       }
@@ -298,9 +298,21 @@ export async function POST(request) {
       console.warn('Error no bloqueante al enviar correo de calendario:', mailErr.message);
     }
 
-    return NextResponse.json({ 
-      evento: createdEvent, 
-      message: 'Visita programada exitosamente, asignada al Auxiliar correspondiente' 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Calendario',
+      severidad: override_justificacion ? 'advertencia' : 'info',
+      descripcion: `Programó visita "${titulo}" en ${pdvInfo?.pdv_nombre || 'PDV #' + pdv_id} (${fecha} ${hora_inicio}-${hora_fin})${override_justificacion ? ' [Excepción de conflicto autorizada]' : ''}`,
+      registro_afectado: `CAL-${createdEventId}`,
+      datos_despues: { id: createdEventId, pdv: pdvInfo?.pdv_nombre, area: areaInfo?.nombre, fecha, hora_inicio, hora_fin, responsable: responsableUser?.nombre || null, override_justificacion: override_justificacion || null },
+      request
+    });
+
+    return NextResponse.json({
+      evento: createdEvent,
+      message: 'Visita programada exitosamente, asignada al Auxiliar correspondiente'
     });
   } catch (error) {
     console.error('Calendar POST error:', error);
@@ -320,7 +332,7 @@ export async function DELETE(request) {
     if (!id) return NextResponse.json({ error: 'ID de evento requerido' }, { status: 400 });
 
     const db = getDb();
-    const evento = db.prepare('SELECT id, user_id FROM eventos_calendario WHERE id = ?').get(id);
+    const evento = db.prepare('SELECT id, titulo, pdv_id, fecha, hora_inicio, user_id FROM eventos_calendario WHERE id = ?').get(id);
     if (!evento) return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 });
 
     if (parseInt(user.rol_id) !== 1 && parseInt(user.rol_id) > 9 && parseInt(evento.user_id) !== parseInt(user.id)) {
@@ -339,6 +351,17 @@ export async function DELETE(request) {
       db.prepare('DELETE FROM eventos_calendario WHERE id = ?').run(id);
     });
     deleteTx();
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Calendario',
+      descripcion: `Eliminó evento de calendario "${evento.titulo || '#' + id}" (${evento.fecha})`,
+      registro_afectado: `CAL-${id}`,
+      datos_antes: evento,
+      request
+    });
 
     return NextResponse.json({ success: true, message: 'Evento eliminado exitosamente' });
   } catch (error) {

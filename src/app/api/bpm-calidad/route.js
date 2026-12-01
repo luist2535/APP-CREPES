@@ -73,10 +73,24 @@ export async function POST(request) {
     // Si valor es null, eliminar la calificación
     if (valor === null || valor === undefined || valor === '') {
       const db = getDb();
+      const prevVal = db.prepare('SELECT valor FROM bpm_calificaciones WHERE area = ? AND row_number = ? AND semana_numero = ?').get(area, row, semanaNumero);
       db.prepare(`
         DELETE FROM bpm_calificaciones
         WHERE area = ? AND row_number = ? AND semana_numero = ?
       `).run(area, row, semanaNumero);
+
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Eliminar',
+        modulo: 'Calidad BPM',
+        severidad: 'advertencia',
+        descripcion: `Borró calificación en Matriz BPM (${area} · Fila ${row} · Semana ${semanaNumero})`,
+        registro_afectado: `BPM-${area}-S${semanaNumero}`,
+        datos_antes: { area, fila: row, semana: semanaNumero, valor: prevVal?.valor ?? null },
+        datos_despues: { valor: null },
+        request
+      });
 
       return NextResponse.json({
         message: 'Calificación eliminada',
@@ -95,6 +109,8 @@ export async function POST(request) {
 
     const db = getDb();
 
+    const prevVal = db.prepare('SELECT valor FROM bpm_calificaciones WHERE area = ? AND row_number = ? AND semana_numero = ?').get(area, row, semanaNumero);
+
     // Insertar o actualizar (UPSERT)
     db.prepare(`
       INSERT INTO bpm_calificaciones (area, row_number, semana_numero, valor, user_id)
@@ -102,6 +118,18 @@ export async function POST(request) {
       ON CONFLICT(area, row_number, semana_numero)
       DO UPDATE SET valor = ?, user_id = ?, updated_at = CURRENT_TIMESTAMP
     `).run(area, row, semanaNumero, valorNum, user.id, valorNum, user.id);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: prevVal ? 'Editar' : 'Crear',
+      modulo: 'Calidad BPM',
+      descripcion: `${prevVal ? 'Actualizó' : 'Registró'} calificación Matriz BPM (${area} · Fila ${row} · Semana ${semanaNumero}): ${valorNum}/5`,
+      registro_afectado: `BPM-${area}-S${semanaNumero}`,
+      datos_antes: prevVal ? { valor: prevVal.valor } : null,
+      datos_despues: { area, fila: row, semana: semanaNumero, valor: valorNum },
+      request
+    });
 
     // Calcular estado de completitud de la semana
     const structure = bpmExcel.readStructure();

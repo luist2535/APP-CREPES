@@ -178,6 +178,17 @@ export async function POST(request) {
       INSERT INTO historial_visitas (visita_id, accion, user_id, detalle)
       VALUES (?, 'creada', ?, 'Visita registrada directamente (Checklist v' || ? || ')')
     `).run(visitId, user.id, initialVersion);
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Visitas',
+      descripcion: `Registró visita completada #${visitId} en PDV #${pdv_id} (${fecha})`,
+      registro_afectado: `VIS-${visitId}`,
+      datos_despues: { id: visitId, pdv_id, area_id, fecha, estado: 'completada' },
+      request
+    });
     
     return NextResponse.json({ id: visitId, message: 'Visita registrada correctamente y evento de calendario completado' });
   } catch (error) {
@@ -213,6 +224,18 @@ export async function PUT(request) {
         INSERT INTO historial_visitas (visita_id, accion, user_id, detalle)
         VALUES (?, 'iniciar_trabajo', ?, ?)
       `).run(id, user.id, `Trabajo iniciado a las ${nowTime}`);
+
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Editar',
+        modulo: 'Visitas',
+        descripcion: `Inició en sitio la visita programada #${id} a las ${nowTime}`,
+        registro_afectado: `VIS-${id}`,
+        datos_antes: { estado: visit.estado },
+        datos_despues: { estado: 'en_progreso', hora_inicio: nowTime },
+        request
+      });
       
       return NextResponse.json({ message: 'Trabajo iniciado correctamente', hora_inicio: nowTime });
     }
@@ -247,6 +270,18 @@ export async function PUT(request) {
         INSERT INTO historial_visitas (visita_id, accion, user_id, detalle)
         VALUES (?, 'version_checklist', ?, ?)
       `).run(id, user.id, `Checklist personalizado (Versión v${verNum})`);
+
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Editar',
+        modulo: 'Visitas',
+        descripcion: `Personalizó ítems del checklist para la visita #${id} (v${verNum})`,
+        registro_afectado: `VIS-${id}`,
+        datos_antes: { version_checklist: visit.version_checklist || 1 },
+        datos_despues: { version_checklist: verNum, nota: nota_version || null },
+        request
+      });
 
       return NextResponse.json({ message: `Ítems del checklist de la visita actualizados (v${verNum})`, version: verNum });
     }
@@ -351,6 +386,18 @@ export async function PUT(request) {
         VALUES (?, ?, ?, ?)
       `).run(id, isJefeExecuting ? 'aprobar_visita_inmediata' : 'finalizar_trabajo', user.id, detalleAccion);
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: isJefeExecuting ? 'Aprobar' : 'Editar',
+        modulo: 'Visitas',
+        descripcion: isJefeExecuting ? `Ejecutó y cerró inmediatamente la visita #${id}` : `Finalizó ejecución de visita #${id} y envió a aprobación`,
+        registro_afectado: `VIS-${id}`,
+        datos_antes: { estado: visit.estado },
+        datos_despues: { estado: targetEstado, hora_fin: nowTime },
+        request
+      });
+
       return NextResponse.json({ 
         message: isJefeExecuting ? 'Inspección completada y aprobada inmediatamente por Jefatura (cerrada)' : 'Visita enviada al Jefe para su aprobación' 
       });
@@ -379,6 +426,18 @@ export async function PUT(request) {
         VALUES (?, 'aprobar_visita', ?, ?)
       `).run(id, user.id, `Visita aprobada y cerrada. ${comentarios_jefe ? 'Comentarios: ' + comentarios_jefe : ''}`);
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Aprobar',
+        modulo: 'Visitas',
+        descripcion: `Aprobó y cerró la visita #${id}${comentarios_jefe ? ` (${comentarios_jefe.slice(0, 60)})` : ''}`,
+        registro_afectado: `VIS-${id}`,
+        datos_antes: { estado: visit.estado },
+        datos_despues: { estado: 'cerrada', comentarios_jefe: comentarios_jefe || null },
+        request
+      });
+
       return NextResponse.json({ message: 'Visita aprobada y cerrada exitosamente' });
     }
 
@@ -404,6 +463,18 @@ export async function PUT(request) {
         VALUES (?, 'devolver_visita', ?, ?)
       `).run(id, user.id, `Visita devuelta al Auxiliar. Razón: ${comentarios_jefe}`);
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Rechazar',
+        modulo: 'Visitas',
+        descripcion: `Devolvió la visita #${id} para corrección: ${comentarios_jefe.slice(0, 80)}`,
+        registro_afectado: `VIS-${id}`,
+        datos_antes: { estado: visit.estado },
+        datos_despues: { estado: 'devuelta', comentarios_jefe },
+        request
+      });
+
       return NextResponse.json({ message: 'Visita devuelta al Auxiliar para correcciones' });
     }
 
@@ -426,7 +497,7 @@ export async function DELETE(request) {
     if (!id) return NextResponse.json({ error: 'ID de visita requerido' }, { status: 400 });
 
     const db = getDb();
-    const visita = db.prepare('SELECT id, user_id, evento_id FROM visitas WHERE id = ?').get(id);
+    const visita = db.prepare('SELECT id, pdv_id, area_id, fecha, estado, user_id, evento_id FROM visitas WHERE id = ?').get(id);
     if (!visita) return NextResponse.json({ error: 'Visita no encontrada' }, { status: 404 });
 
     // Permisos: Admin (1), Jefe/Coordinador (2-9), o creador de la visita
@@ -448,6 +519,17 @@ export async function DELETE(request) {
       }
     });
     deleteTx();
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Visitas',
+      descripcion: `Eliminó la visita #${id} (PDV #${visita.pdv_id} · ${visita.fecha})`,
+      registro_afectado: `VIS-${id}`,
+      datos_antes: visita,
+      request
+    });
 
     return NextResponse.json({ success: true, message: 'Visita eliminada exitosamente' });
   } catch (error) {

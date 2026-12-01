@@ -56,6 +56,19 @@ export async function POST(request) {
       VALUES (?, ?, 2, ?, ?, ?, ?)
     `).run(pdv_id, estadoAnterior, user.id, now.toISOString().split('T')[0], now.toTimeString().split(' ')[0], 'Bloqueo de horario creado: ' + (observacion || ''));
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Crear',
+      modulo: 'Bloqueos',
+      severidad: 'advertencia',
+      descripcion: `Creó bloqueo de horario en PDV #${pdv_id} (${fecha} ${hora_inicio}-${hora_fin})`,
+      registro_afectado: `BLQ-${result.lastInsertRowid}`,
+      datos_antes: { pdv_id, estado_id: estadoAnterior },
+      datos_despues: { pdv_id, estado_id: 2, fecha, hora_inicio, hora_fin, observacion: observacion || null },
+      request
+    });
+
     return NextResponse.json({ id: result.lastInsertRowid, message: 'Bloqueo creado correctamente' });
   } catch (error) {
     console.error('Create bloqueo error:', error);
@@ -94,6 +107,18 @@ export async function DELETE(request) {
       INSERT INTO historial_estados (pdv_id, estado_anterior_id, estado_nuevo_id, user_id, fecha, hora, observacion)
       VALUES (?, 2, 1, ?, ?, ?, ?)
     `).run(bloqueo.pdv_id, user.id, now.toISOString().split('T')[0], now.toTimeString().split(' ')[0], 'Bloqueo de horario finalizado / levantado');
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Bloqueos',
+      descripcion: `Levantó bloqueo de horario #${id} y restauró PDV #${bloqueo.pdv_id} a operación normal`,
+      registro_afectado: `BLQ-${id}`,
+      datos_antes: { activo: 1, pdv_id: bloqueo.pdv_id, estado_pdv: 2 },
+      datos_despues: { activo: 0, pdv_id: bloqueo.pdv_id, estado_pdv: 1 },
+      request
+    });
 
     return NextResponse.json({ message: 'Bloqueo levantado correctamente y PDV restaurado a operación normal' });
   } catch (error) {
