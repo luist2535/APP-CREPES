@@ -249,7 +249,7 @@ export async function POST(request) {
     }
 
     // Check if equipment exists
-    const equipo = db.prepare('SELECT id, pdv_id FROM equipos WHERE id = ?').get(equipo_id);
+    const equipo = db.prepare('SELECT id, pdv_id, ultimo_mantenimiento, proximo_mantenimiento FROM equipos WHERE id = ?').get(equipo_id);
     if (!equipo) {
       return NextResponse.json({ error: 'Equipo no encontrado' }, { status: 404 });
     }
@@ -302,9 +302,10 @@ export async function POST(request) {
       user,
       accion: 'Editar',
       modulo: 'Equipos',
-      descripcion: `Registró mantenimiento en ficha técnica del equipo ${equipo_id} (próx: ${proximo_mantenimiento})`,
+      descripcion: `Registró mantenimiento en ficha técnica del equipo ${equipo_id}`,
       registro_afectado: equipo_id,
-      datos_despues: { equipo_id, ultimo_mantenimiento: hoy, proximo_mantenimiento, observaciones },
+      datos_antes: { ultimo_mantenimiento: equipo.ultimo_mantenimiento, proximo_mantenimiento: equipo.proximo_mantenimiento },
+      datos_despues: { ultimo_mantenimiento: hoy, proximo_mantenimiento, observaciones },
       request
     });
 
@@ -362,6 +363,19 @@ export async function PUT(request) {
       id
     );
 
+    let prevDt = {};
+    let nextDt = {};
+    try { prevDt = typeof existing.datos_tecnicos === 'string' ? JSON.parse(existing.datos_tecnicos || '{}') : (existing.datos_tecnicos || {}); } catch {}
+    try { nextDt = typeof datos_tecnicos === 'string' ? JSON.parse(datos_tecnicos || '{}') : (datos_tecnicos || {}); } catch {}
+
+    const dtKeys = [...new Set([...Object.keys(prevDt), ...Object.keys(nextDt)])];
+    const dtAntes = {};
+    const dtDespues = {};
+    for (const k of dtKeys) {
+      dtAntes[`dt_${k}`] = prevDt[k] ?? null;
+      dtDespues[`dt_${k}`] = nextDt[k] ?? null;
+    }
+
     const { logAudit } = require('@/lib/audit');
     logAudit({
       user,
@@ -369,10 +383,10 @@ export async function PUT(request) {
       modulo: 'Equipos',
       descripcion: nextActivo === 0 && existing.activo === 1
         ? `Desactivó/dio de baja el equipo ${id} (${nombre})`
-        : `Actualizó ficha técnica del equipo ${id} (${nombre})`,
+        : `Editó ficha técnica del equipo ${id} (${nombre})`,
       registro_afectado: id,
-      datos_antes: { nombre: existing.nombre, pdv_id: existing.pdv_id, marca: existing.marca, modelo: existing.modelo, serie: existing.serie, activo: existing.activo },
-      datos_despues: { nombre, pdv_id: parseInt(pdv_id), marca: marca || null, modelo: modelo || null, serie: serie || null, activo: nextActivo },
+      datos_antes: { nombre: existing.nombre, pdv_id: existing.pdv_id, marca: existing.marca, modelo: existing.modelo, serie: existing.serie, activo: existing.activo, ...dtAntes },
+      datos_despues: { nombre, pdv_id: parseInt(pdv_id), marca: marca || null, modelo: modelo || null, serie: serie || null, activo: nextActivo, ...dtDespues },
       request
     });
 

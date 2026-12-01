@@ -178,8 +178,20 @@ export async function PATCH(request, { params }) {
           modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
           descripcion: `Asignó el ticket ${id} al técnico ${tecObj?.nombre || '#' + tecnico_id} para el ${fecha_programada}`,
           registro_afectado: id,
-          datos_antes: { estado: actual.estado, tecnico_id: actual.tecnico_id, prioridad: actual.prioridad, fecha_programada: actual.fecha_programada },
-          datos_despues: { estado: 'Asignado', tecnico: tecObj?.nombre || tecnico_id, prioridad: prioridad || actual.prioridad, fecha_programada },
+          datos_antes: {
+            estado: actual.estado,
+            tecnico_id: actual.tecnico_id || null,
+            prioridad: actual.prioridad,
+            fecha_programada: actual.fecha_programada || null,
+            categoria_id: actual.categoria_id || null
+          },
+          datos_despues: {
+            estado: 'Asignado',
+            tecnico_id: parseInt(tecnico_id),
+            prioridad: prioridad || actual.prioridad,
+            fecha_programada,
+            categoria_id: catId || actual.categoria_id || null
+          },
           request
         });
       } catch (e) {}

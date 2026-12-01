@@ -2,31 +2,22 @@ import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { getDb } from '@/lib/db';
 import { getUserFromRequest, hasPermission } from '@/lib/auth';
-import { logAudit } from '@/lib/audit';
+import { logAudit, buildChangeList, buildChangeSummary } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
-function buildDiffSummary(antesStr, despuesStr) {
+function buildDiffSummary(db, antesStr, despuesStr) {
   if (!antesStr && !despuesStr) return '—';
-  try {
-    const antes = antesStr ? JSON.parse(antesStr) : null;
-    const despues = despuesStr ? JSON.parse(despuesStr) : null;
-    if (antes && despues && typeof antes === 'object' && typeof despues === 'object') {
-      const keys = [...new Set([...Object.keys(antes), ...Object.keys(despues)])];
-      const changes = [];
-      for (const k of keys) {
-        const va = JSON.stringify(antes[k]);
-        const vd = JSON.stringify(despues[k]);
-        if (va !== vd) {
-          changes.push(`${k}: ${antes[k] ?? '∅'} → ${despues[k] ?? '∅'}`);
-        }
-      }
-      return changes.length > 0 ? changes.join(' | ') : JSON.stringify(despues);
-    }
-    return despuesStr || antesStr || '—';
-  } catch {
-    return `${antesStr ? 'Antes: ' + antesStr + ' ' : ''}${despuesStr ? 'Después: ' + despuesStr : ''}`.trim() || '—';
+  const list = buildChangeList(db, antesStr, despuesStr);
+  if (list.length === 0) return '—';
+  if (list[0].mode === 'diff') {
+    const s = buildChangeSummary(list, 12);
+    return s || 'Sin cambios en valores';
   }
+  if (list[0].mode === 'before_only') {
+    return 'Eliminado: ' + list.map(e => `${e.key}: "${e.antes}"`).join(' | ');
+  }
+  return list.map(e => `${e.key}: "${e.despues}"`).join(' | ');
 }
 
 export async function GET(request) {
@@ -58,8 +49,8 @@ export async function GET(request) {
 
     if (search) {
       const like = `%${search}%`;
-      clauses.push('(LOWER(usuario) LIKE LOWER(?) OR LOWER(descripcion) LIKE LOWER(?) OR LOWER(COALESCE(registro_afectado, "")) LIKE LOWER(?) OR LOWER(COALESCE(ip, "")) LIKE LOWER(?))');
-      params.push(like, like, like, like);
+      clauses.push('(LOWER(usuario) LIKE LOWER(?) OR LOWER(descripcion) LIKE LOWER(?) OR LOWER(COALESCE(registro_afectado, "")) LIKE LOWER(?) OR LOWER(COALESCE(ip, "")) LIKE LOWER(?) OR LOWER(COALESCE(datos_antes, "")) LIKE LOWER(?) OR LOWER(COALESCE(datos_despues, "")) LIKE LOWER(?))');
+      params.push(like, like, like, like, like, like);
     }
     if (accion) { clauses.push('accion = ?'); params.push(accion); }
     if (modulo) { clauses.push('modulo = ?'); params.push(modulo); }
@@ -232,7 +223,7 @@ export async function GET(request) {
         accion: r.accion || '—',
         registro: r.registro_afectado || '—',
         descripcion: r.descripcion || '',
-        cambios: buildDiffSummary(r.datos_antes, r.datos_despues),
+        cambios: buildDiffSummary(db, r.datos_antes, r.datos_despues),
         ip: r.ip || '—',
         dispositivo: r.dispositivo || '—'
       });

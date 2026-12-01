@@ -189,7 +189,7 @@ export async function PUT(request) {
     }
 
     if (entity === 'user') {
-      const prevUser = db.prepare('SELECT id, nombre, email, rol_id, ciudad_id, pdv_id, activo FROM users WHERE id = ?').get(id);
+      const prevUser = db.prepare('SELECT id, nombre, email, rol_id, ciudad_id, pdv_id, activo, firma FROM users WHERE id = ?').get(id);
       if ('activo' in data) {
         db.prepare('UPDATE users SET activo = ? WHERE id = ?').run(data.activo ? 1 : 0, id);
         const { logAudit } = require('@/lib/audit');
@@ -198,10 +198,10 @@ export async function PUT(request) {
           accion: 'Editar',
           modulo: 'Usuarios',
           severidad: data.activo ? 'info' : 'advertencia',
-          descripcion: `Cambió el estado del usuario ${prevUser?.nombre || '#' + id} a ${data.activo ? 'Activo' : 'Inactivo'}`,
+          descripcion: `Cambió el estado del usuario ${prevUser?.nombre || '#' + id}`,
           registro_afectado: 'USR-' + id,
-          datos_antes: prevUser ? { activo: Boolean(prevUser.activo), nombre: prevUser.nombre } : null,
-          datos_despues: { activo: Boolean(data.activo), nombre: prevUser?.nombre },
+          datos_antes: prevUser ? { activo: Boolean(prevUser.activo) } : null,
+          datos_despues: { activo: Boolean(data.activo) },
           request
         });
         return NextResponse.json({ message: 'Estado del usuario actualizado' });
@@ -242,16 +242,36 @@ export async function PUT(request) {
           db.prepare('UPDATE users SET firma = ? WHERE id = ?').run(firma || null, id);
         }
 
+        const antesUser = prevUser ? {
+          nombre: prevUser.nombre,
+          email: prevUser.email,
+          rol_id: prevUser.rol_id,
+          ciudad_id: prevUser.ciudad_id || null,
+          pdv_id: prevUser.pdv_id || null,
+          ...(password ? { password_cambiado: false } : {}),
+          ...(firma !== undefined ? { firma: prevUser.firma ? 'Registrada' : 'Sin firma' } : {})
+        } : null;
+
+        const despuesUser = {
+          nombre,
+          email,
+          rol_id: parseInt(rol_id),
+          ciudad_id: ciudad_id ? parseInt(ciudad_id) : null,
+          pdv_id: pdv_id ? parseInt(pdv_id) : null,
+          ...(password ? { password_cambiado: true } : {}),
+          ...(firma !== undefined ? { firma: firma ? 'Registrada' : 'Sin firma' } : {})
+        };
+
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
           accion: 'Editar',
           modulo: 'Usuarios',
           severidad: (prevUser && Number(prevUser.rol_id) !== Number(rol_id)) || password ? 'advertencia' : 'info',
-          descripcion: `Actualizó datos del usuario ${nombre} (${email})${password ? ' [incluye cambio de contraseña]' : ''}`,
+          descripcion: `Editó al usuario ${prevUser?.nombre || nombre}`,
           registro_afectado: 'USR-' + id,
-          datos_antes: prevUser ? { nombre: prevUser.nombre, email: prevUser.email, rol_id: prevUser.rol_id, ciudad_id: prevUser.ciudad_id, pdv_id: prevUser.pdv_id } : null,
-          datos_despues: { nombre, email, rol_id: parseInt(rol_id), ciudad_id: ciudad_id ? parseInt(ciudad_id) : null, pdv_id: pdv_id ? parseInt(pdv_id) : null, password_cambiado: Boolean(password) },
+          datos_antes: antesUser,
+          datos_despues: despuesUser,
           request
         });
         return NextResponse.json({ message: 'Usuario actualizado exitosamente' });
@@ -268,7 +288,7 @@ export async function PUT(request) {
           accion: 'Editar',
           modulo: 'Administración',
           severidad: data.activo ? 'info' : 'advertencia',
-          descripcion: `Cambió estado del PDV ${prevPdv?.nombre || '#' + id} a ${data.activo ? 'Activo' : 'Inactivo'}`,
+          descripcion: `Cambió estado del PDV ${prevPdv?.nombre || '#' + id}`,
           registro_afectado: 'PDV-' + id,
           datos_antes: prevPdv ? { activo: Boolean(prevPdv.activo) } : null,
           datos_despues: { activo: Boolean(data.activo) },
@@ -292,10 +312,22 @@ export async function PUT(request) {
           user,
           accion: 'Editar',
           modulo: 'Administración',
-          descripcion: `Actualizó Punto de Venta ${nombre}`,
+          descripcion: `Editó el Punto de Venta ${prevPdv?.nombre || nombre}`,
           registro_afectado: 'PDV-' + id,
-          datos_antes: prevPdv || null,
-          datos_despues: { id: Number(id), nombre, ciudad_id: parseInt(ciudad_id), direccion: direccion || '', hora_apertura: hora_apertura || '08:00', hora_cierre: hora_cierre || '22:00' },
+          datos_antes: prevPdv ? {
+            nombre: prevPdv.nombre,
+            ciudad_id: prevPdv.ciudad_id,
+            direccion: prevPdv.direccion || '',
+            hora_apertura: prevPdv.hora_apertura || '08:00',
+            hora_cierre: prevPdv.hora_cierre || '22:00'
+          } : null,
+          datos_despues: {
+            nombre,
+            ciudad_id: parseInt(ciudad_id),
+            direccion: direccion || '',
+            hora_apertura: hora_apertura || '08:00',
+            hora_cierre: hora_cierre || '22:00'
+          },
           request
         });
 
@@ -305,14 +337,40 @@ export async function PUT(request) {
 
     if (entity === 'ciudad') {
       if ('activa' in data) {
+        const prevCiudad = db.prepare('SELECT id, nombre, activa FROM ciudades WHERE id = ?').get(id);
         db.prepare('UPDATE ciudades SET activa = ? WHERE id = ?').run(data.activa ? 1 : 0, id);
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: 'Administración',
+          severidad: data.activa ? 'info' : 'advertencia',
+          descripcion: `Cambió estado de la ciudad ${prevCiudad?.nombre || '#' + id}`,
+          registro_afectado: 'CIU-' + id,
+          datos_antes: prevCiudad ? { activo: Boolean(prevCiudad.activa) } : null,
+          datos_despues: { activo: Boolean(data.activa) },
+          request
+        });
         return NextResponse.json({ message: 'Estado de la ciudad actualizado' });
       }
     }
 
     if (entity === 'area') {
       if ('activa' in data) {
+        const prevArea = db.prepare('SELECT id, nombre, activa FROM areas WHERE id = ?').get(id);
         db.prepare('UPDATE areas SET activa = ? WHERE id = ?').run(data.activa ? 1 : 0, id);
+        const { logAudit } = require('@/lib/audit');
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: 'Administración',
+          severidad: data.activa ? 'info' : 'advertencia',
+          descripcion: `Cambió estado del área ${prevArea?.nombre || '#' + id}`,
+          registro_afectado: 'AREA-' + id,
+          datos_antes: prevArea ? { activo: Boolean(prevArea.activa) } : null,
+          datos_despues: { activo: Boolean(data.activa) },
+          request
+        });
         return NextResponse.json({ message: 'Estado del área actualizado' });
       }
     }

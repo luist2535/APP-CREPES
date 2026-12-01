@@ -85,6 +85,18 @@ export async function POST(request) {
         insertPermiso.run(newRolId, p.modulo, p.permitido, `${user.nombre} (Duplicado)`);
       }
 
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Roles y Permisos',
+        severidad: 'advertencia',
+        descripcion: `Duplicó el cargo #${sourceRolId} creando "${nombre.trim()}" (#${newRolId})`,
+        registro_afectado: `ROL-${newRolId}`,
+        datos_despues: { nombre: nombre.trim(), descripcion: descripcion || `Copia de Cargo #${sourceRolId}`, copiado_desde_rol_id: parseInt(sourceRolId) },
+        request
+      });
+
       return NextResponse.json({
         success: true,
         message: `Cargo duplicado exitosamente con ID #${newRolId}`,
@@ -96,6 +108,18 @@ export async function POST(request) {
         INSERT INTO roles (nombre, descripcion, permisos, activo)
         VALUES (?, ?, '{}', 1)
       `).run(nombre.trim(), descripcion || '');
+
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Crear',
+        modulo: 'Roles y Permisos',
+        severidad: 'advertencia',
+        descripcion: `Creó nuevo cargo "${nombre.trim()}" (#${insertResult.lastInsertRowid})`,
+        registro_afectado: `ROL-${insertResult.lastInsertRowid}`,
+        datos_despues: { nombre: nombre.trim(), descripcion: descripcion || '', activo: 1 },
+        request
+      });
 
       return NextResponse.json({
         success: true,
@@ -147,6 +171,19 @@ export async function PUT(request) {
       WHERE id = ?
     `).run(newNombre, newDesc, newActivo, parseInt(id));
 
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Roles y Permisos',
+      severidad: 'advertencia',
+      descripcion: `Editó el cargo "${newNombre}"`,
+      registro_afectado: `ROL-${id}`,
+      datos_antes: { nombre: currentRol.nombre, descripcion: currentRol.descripcion || '', activo: Number(currentRol.activo) },
+      datos_despues: { nombre: newNombre, descripcion: newDesc || '', activo: newActivo },
+      request
+    });
+
     return NextResponse.json({ success: true, message: 'Cargo modificado exitosamente' });
   } catch (error) {
     console.error('Error in PUT /api/cargos:', error);
@@ -178,8 +215,20 @@ export async function DELETE(request) {
       return NextResponse.json({ error: `No se puede eliminar este cargo porque tiene ${usersCount.total} usuarios asignados. Puedes deshabilitarlo o reasignar los usuarios primero.` }, { status: 400 });
     }
 
+    const prevRol = db.prepare('SELECT id, nombre, descripcion FROM roles WHERE id = ?').get(parseInt(id));
     db.prepare('DELETE FROM roles_permisos_adicionales WHERE rol_id = ?').run(parseInt(id));
     db.prepare('DELETE FROM roles WHERE id = ?').run(parseInt(id));
+
+    const { logAudit } = require('@/lib/audit');
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Roles y Permisos',
+      descripcion: `Eliminó definitivamente el cargo "${prevRol?.nombre || '#' + id}"`,
+      registro_afectado: `ROL-${id}`,
+      datos_antes: prevRol || { id: parseInt(id) },
+      request
+    });
 
     return NextResponse.json({ success: true, message: 'Cargo eliminado definitivamente del sistema' });
   } catch (error) {

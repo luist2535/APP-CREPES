@@ -396,12 +396,12 @@ export default function AuditoriaPage() {
   // Exportar CSV rápido de la vista actual
   const handleExportCSV = () => {
     if (logs.length === 0) return;
-    const headers = ['ID', 'Fecha', 'Severidad', 'Usuario', 'Rol', 'Modulo', 'Accion', 'Registro Afectado', 'Descripcion', 'IP', 'Dispositivo'];
+    const headers = ['ID', 'Fecha', 'Severidad', 'Usuario', 'Rol', 'Modulo', 'Accion', 'Registro Afectado', 'Descripcion', 'Cambios (Antes -> Despues)', 'IP', 'Dispositivo'];
     const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const rows = logs.map(l =>
       [
         l.id, l.fecha, (l.severidad || 'info').toUpperCase(), l.usuario, l.rol, l.modulo, l.accion,
-        l.registro_afectado || '', l.descripcion || '', l.ip || '', l.dispositivo || ''
+        l.registro_afectado || '', l.descripcion || '', l.resumen_cambios || '', l.ip || '', l.dispositivo || ''
       ].map(escapeCsv).join(';')
     );
     const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\r\n');
@@ -512,7 +512,11 @@ export default function AuditoriaPage() {
   const maxModVal = Math.max(1, ...(analytics.porModulo || []).map(m => m.total || 0));
   const alertsCount = (analytics.alertasSeguridad || []).length;
 
-  const diffEntries = selectedLog ? computeDiffEntries(selectedLog.datos_antes_obj, selectedLog.datos_despues_obj) : [];
+  const diffEntries = selectedLog
+    ? (Array.isArray(selectedLog.cambios_detallados) && selectedLog.cambios_detallados.length > 0
+        ? selectedLog.cambios_detallados
+        : computeDiffEntries(selectedLog.datos_antes_obj, selectedLog.datos_despues_obj))
+    : [];
 
   return (
     <div className="audit-root">
@@ -1010,7 +1014,31 @@ export default function AuditoriaPage() {
                           </div>
                         </td>
                         <td>
-                          <span className="desc-text" title={log.descripcion}>{log.descripcion}</span>
+                          <div className="desc-wrap">
+                            <span className="desc-text" title={log.descripcion}>
+                              {(log.descripcion || '').split(' — Cambios:')[0]}
+                            </span>
+                            {Array.isArray(log.cambios_detallados) && log.cambios_detallados.some(c => c.mode === 'diff' && c.changed) && (
+                              <div className="inline-diffs">
+                                {log.cambios_detallados
+                                  .filter(c => c.mode === 'diff' && c.changed)
+                                  .slice(0, 3)
+                                  .map((c, idx) => (
+                                    <span key={idx} className="inline-diff-chip" title={`${c.key}: "${c.antes}" → "${c.despues}"`}>
+                                      <strong>{c.key}:</strong>{' '}
+                                      <del className="idiff-old">{String(c.antes).slice(0, 34)}</del>
+                                      <span className="idiff-arrow">→</span>
+                                      <ins className="idiff-new">{String(c.despues).slice(0, 38)}</ins>
+                                    </span>
+                                  ))}
+                                {log.cambios_detallados.filter(c => c.mode === 'diff' && c.changed).length > 3 && (
+                                  <span className="inline-diff-more">
+                                    +{log.cambios_detallados.filter(c => c.mode === 'diff' && c.changed).length - 3} más
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td>
                           {log.ip ? (
@@ -1095,9 +1123,14 @@ export default function AuditoriaPage() {
                 <div className="mc-icon" style={{ background: ac.bg, color: ac.text }}>{ac.icon}</div>
                 <div className="mc-body">
                   <div className="mc-top">
-                    <span className="mc-title">{log.descripcion?.substring(0, 56)}</span>
+                    <span className="mc-title">{(log.descripcion || '').split(' — Cambios:')[0].substring(0, 62)}</span>
                     <span className="mc-time">{relative || time}</span>
                   </div>
+                  {log.resumen_cambios && (
+                    <div style={{ fontSize: '0.73rem', color: '#065F46', background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '6px', padding: '4px 7px', marginBottom: '6px', fontWeight: 600 }}>
+                      ⇄ {log.resumen_cambios}
+                    </div>
+                  )}
                   <div className="mc-mid">
                     <span className="mc-user">{log.usuario}</span>
                     <span className="role-badge" style={{ background: mc.bg, color: mc.text }}>{log.modulo}</span>
@@ -1262,9 +1295,16 @@ export default function AuditoriaPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {diffEntries.map((entry) => (
-                            <tr key={entry.key} className={entry.changed ? 'diff-changed' : ''}>
-                              <td className="diff-key">{entry.key}</td>
+                          {diffEntries.map((entry, idx) => (
+                            <tr key={`${entry.key}-${idx}`} className={entry.changed ? 'diff-changed' : ''}>
+                              <td className="diff-key">
+                                {entry.key}
+                                {entry.mode === 'diff' && entry.changed && (
+                                  <span style={{ marginLeft: '6px', fontSize: '0.62rem', background: '#FEF3C7', color: '#92400E', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                                    CAMBIÓ
+                                  </span>
+                                )}
+                              </td>
                               {entry.mode !== 'after_only' && (
                                 <td className={entry.changed ? 'diff-old' : 'diff-same'}>{entry.antes}</td>
                               )}
@@ -1303,7 +1343,12 @@ export default function AuditoriaPage() {
                                 <span className="tl-act" style={{ color: ac.text }}>{item.accion} · {item.modulo}</span>
                                 <span className="tl-date">{date} {time}</span>
                               </div>
-                              <div className="tl-desc">{item.descripcion}</div>
+                              <div className="tl-desc">{(item.descripcion || '').split(' — Cambios:')[0]}</div>
+                              {item.resumen_cambios && (
+                                <div style={{ fontSize: '0.75rem', color: '#065F46', background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '6px', padding: '4px 8px', margin: '4px 0', fontWeight: 600 }}>
+                                  ⇄ {item.resumen_cambios}
+                                </div>
+                              )}
                               <div className="tl-meta">
                                 Por <strong>{item.usuario}</strong> ({item.rol}) {item.ip ? `· IP ${item.ip}` : ''}
                               </div>
@@ -1757,11 +1802,22 @@ export default function AuditoriaPage() {
           font-size: 0.68rem; font-weight: 800; padding: 2px 5px; border-radius: 5px;
         }
 
+        .desc-wrap { display: flex; flex-direction: column; gap: 5px; max-width: 400px; }
         .desc-text {
-          font-size: 0.82rem; color: #1E293B; font-weight: 500;
-          max-width: 300px; display: block;
+          font-size: 0.82rem; color: #1E293B; font-weight: 600;
+          max-width: 400px; display: block;
           overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
+        .inline-diffs { display: flex; flex-wrap: wrap; gap: 4px; }
+        .inline-diff-chip {
+          display: inline-flex; align-items: center; gap: 4px;
+          background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px;
+          padding: 2px 7px; font-size: 0.71rem; color: #334155; max-width: 100%;
+        }
+        .idiff-old { color: #B91C1C; background: #FEF2F2; padding: 0 4px; border-radius: 3px; text-decoration: line-through; }
+        .idiff-arrow { color: #64748B; font-weight: 800; }
+        .idiff-new { color: #065F46; background: #ECFDF5; padding: 0 4px; border-radius: 3px; text-decoration: none; font-weight: 700; }
+        .inline-diff-more { font-size: 0.69rem; font-weight: 700; color: #6B3A2A; padding: 2px 5px; }
 
         .device-cell { display: flex; flex-direction: column; gap: 2px; }
         .ip-text { font-size: 0.78rem; font-weight: 700; color: #334155; font-family: monospace; }

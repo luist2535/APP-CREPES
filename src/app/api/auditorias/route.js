@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getUserFromRequest, hasPermission } from '@/lib/auth';
-import { logAudit } from '@/lib/audit';
+import { logAudit, buildChangeList, buildChangeSummary } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -15,8 +15,12 @@ function safeParseJson(str) {
   }
 }
 
-function formatLogRow(log, isArchived = false) {
+function formatLogRow(db, log, isArchived = false) {
   const numId = Number(log.id) || 0;
+  const cambios = (log.datos_antes || log.datos_despues)
+    ? buildChangeList(db, log.datos_antes, log.datos_despues)
+    : [];
+  const resumenCambios = buildChangeSummary(cambios, 6);
   return {
     ...log,
     rawId: numId,
@@ -25,7 +29,9 @@ function formatLogRow(log, isArchived = false) {
     severidad: log.severidad || 'info',
     usuario: log.usuario ? String(log.usuario).replace(/\|/g, '').trim() : 'Sistema',
     datos_antes_obj: safeParseJson(log.datos_antes),
-    datos_despues_obj: safeParseJson(log.datos_despues)
+    datos_despues_obj: safeParseJson(log.datos_despues),
+    cambios_detallados: cambios,
+    resumen_cambios: resumenCambios
   };
 }
 
@@ -50,10 +56,12 @@ function buildWhereClause(searchParams) {
       OR LOWER(COALESCE(registro_afectado, '')) LIKE LOWER(?)
       OR LOWER(COALESCE(ip, '')) LIKE LOWER(?)
       OR LOWER(modulo) LIKE LOWER(?)
+      OR LOWER(COALESCE(datos_antes, '')) LIKE LOWER(?)
+      OR LOWER(COALESCE(datos_despues, '')) LIKE LOWER(?)
       OR (? != '' AND CAST(id AS TEXT) = ?)
     )`);
     const like = `%${search}%`;
-    params.push(like, like, like, like, like, cleanNumeric, cleanNumeric);
+    params.push(like, like, like, like, like, like, like, cleanNumeric, cleanNumeric);
   }
 
   if (accion) {
@@ -293,7 +301,7 @@ export async function GET(request) {
       return NextResponse.json(
         {
           success: true,
-          timeline: rows.map(r => formatLogRow(r, Boolean(r.es_archivo))),
+          timeline: rows.map(r => formatLogRow(db, r, Boolean(r.es_archivo))),
           target: val,
           type: timelineRegistro ? 'registro' : 'usuario'
         },
@@ -318,7 +326,7 @@ export async function GET(request) {
           success: true,
           incremental: true,
           hasNew,
-          newLogs: newRows.map(r => formatLogRow(r, false)),
+          newLogs: newRows.map(r => formatLogRow(db, r, false)),
           kpis: hasNew ? computeKpis(db) : undefined,
           serverTime: new Date().toISOString()
         },
@@ -354,7 +362,7 @@ export async function GET(request) {
       LIMIT ? OFFSET ?
     `).all(...params, perPage, offset);
 
-    const formattedLogs = logs.map(l => formatLogRow(l, Boolean(l.es_archivo)));
+    const formattedLogs = logs.map(l => formatLogRow(db, l, Boolean(l.es_archivo)));
 
     // Facetas globales para selectores de filtro
     const actions = db.prepare('SELECT DISTINCT accion FROM audit_logs WHERE accion IS NOT NULL ORDER BY accion').all().map(r => r.accion);

@@ -10,6 +10,7 @@ export async function PATCH(request) {
     const db = getDb();
     const { recibir_correos } = await request.json();
 
+    const prevRow = db.prepare('SELECT recibir_correos FROM users WHERE id = ?').get(user.id);
     db.prepare('UPDATE users SET recibir_correos = ? WHERE id = ?').run(recibir_correos ? 1 : 0, user.id);
 
     const { logAudit } = require('@/lib/audit');
@@ -19,6 +20,7 @@ export async function PATCH(request) {
       modulo: 'Usuarios',
       descripcion: `${recibir_correos ? 'Activó' : 'Desactivó'} la recepción de notificaciones por correo`,
       registro_afectado: `USR-${user.id}`,
+      datos_antes: { recibir_correos: prevRow ? Boolean(prevRow.recibir_correos !== 0) : true },
       datos_despues: { recibir_correos: Boolean(recibir_correos) },
       request
     });
