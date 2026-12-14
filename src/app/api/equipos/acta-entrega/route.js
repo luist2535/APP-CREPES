@@ -410,7 +410,7 @@ async function generateExcel(acta) {
   });
 
   // Insert signature IMAGES
-  // Quien Entrega: Colocada a la derecha de sus datos (Col E/F, índice 4.5)
+  // Quien Entrega: Centrada en el espacio en blanco a la derecha de C41:E43 (Cols F-G, índice ~5.35)
   if (acta.firma_entrega) {
     try {
       const base64Data = acta.firma_entrega.replace(/^data:image\/\w+;base64,/, '');
@@ -420,15 +420,15 @@ async function generateExcel(acta) {
         extension: 'png',
       });
       ws.addImage(imageId, {
-        tl: { col: 4.5, row: 39.2 },
-        ext: { width: 170, height: 85 }
+        tl: { col: 5.35, row: 39.3 },
+        ext: { width: 155, height: 78 }
       });
     } catch (e) {
       console.error('Error inserting entrega signature:', e);
     }
   }
 
-  // Quien Recibe: Colocada a la derecha de sus datos (Col J/K, índice 9.5)
+  // Quien Recibe: Centrada en el espacio en blanco a la derecha de H41:J43 (Cols K+, índice ~10.1)
   if (acta.firma_recibe) {
     try {
       const base64Data = acta.firma_recibe.replace(/^data:image\/\w+;base64,/, '');
@@ -438,8 +438,8 @@ async function generateExcel(acta) {
         extension: 'png',
       });
       ws.addImage(imageId, {
-        tl: { col: 9.5, row: 39.2 },
-        ext: { width: 170, height: 85 }
+        tl: { col: 10.1, row: 39.3 },
+        ext: { width: 165, height: 78 }
       });
     } catch (e) {
       console.error('Error inserting recibe signature:', e);
