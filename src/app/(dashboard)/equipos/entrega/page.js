@@ -397,6 +397,7 @@ export default function EntregaEquipoPage() {
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [syncingRemote, setSyncingRemote] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copyFallbackMsg, setCopyFallbackMsg] = useState(false);
   const remoteInputRef = useRef(null);
 
   // ---- Load actas on mount ----
@@ -608,28 +609,65 @@ export default function EntregaEquipoPage() {
     }
   };
 
-  const handleCopyRemoteUrl = async (url) => {
+  const handleCopyRemoteUrl = (url) => {
+    setCopyFallbackMsg(false);
     let copied = false;
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(url);
-        copied = true;
-      } catch {}
-    }
-    if (!copied && remoteInputRef.current) {
+
+    // 1. Intento síncrono con el input visible dentro del modal (funciona en HTTP LAN sin mover el scroll)
+    if (remoteInputRef.current) {
       try {
         const input = remoteInputRef.current;
         input.focus({ preventScroll: true });
         input.select();
-        input.setSelectionRange(0, url.length);
         copied = document.execCommand('copy');
       } catch {}
     }
+
+    // 2. Respaldo síncrono con textarea temporal en (0,0) sin salir de pantalla
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '0';
+        ta.style.width = '1px';
+        ta.style.height = '1px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus({ preventScroll: true });
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {}
+    }
+
     if (copied) {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 3000);
+      return;
+    }
+
+    // 3. Respaldo moderno (HTTPS / localhost)
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url)
+        .then(() => {
+          setCopiedLink(true);
+          setTimeout(() => setCopiedLink(false), 3000);
+        })
+        .catch(() => {
+          if (remoteInputRef.current) {
+            remoteInputRef.current.focus({ preventScroll: true });
+            remoteInputRef.current.select();
+          }
+          setCopyFallbackMsg(true);
+        });
     } else {
-      window.prompt('Copia este enlace (Ctrl+C):', url);
+      if (remoteInputRef.current) {
+        remoteInputRef.current.focus({ preventScroll: true });
+        remoteInputRef.current.select();
+      }
+      setCopyFallbackMsg(true);
     }
   };
 
@@ -1165,11 +1203,26 @@ export default function EntregaEquipoPage() {
                   ✅ Enlace copiado al portapapeles. Ya puedes pegarlo en WhatsApp o correo.
                 </div>
               )}
+              {copyFallbackMsg && (
+                <div className="ent-remote-copied-toast warn">
+                  El navegador bloqueó el copiado automático en HTTP: el enlace ya quedó seleccionado arriba, presiona <strong>Ctrl + C</strong> para copiarlo.
+                </div>
+              )}
               <div className="ent-remote-modal-foot">
                 <span>Vence: {remoteModal.expiresAt ? new Date(remoteModal.expiresAt).toLocaleString('es-CO') : '72 horas'}</span>
-                <button type="button" className="ent-btn-action remote-sync" onClick={() => { setRemoteModal(null); handleSyncRemote(null); }}>
-                  🔄 Verificar si ya firmó
-                </button>
+                <div className="ent-remote-foot-actions">
+                  <a
+                    className="ent-btn-action remote-wa"
+                    href={`https://wa.me/?text=${encodeURIComponent(`Hola ${remoteModal.receptor || ''}, por favor firma tu Acta de Entrega de Equipos en este enlace: ${remoteModal.url}`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    📲 WhatsApp
+                  </a>
+                  <button type="button" className="ent-btn-action remote-sync" onClick={() => { setRemoteModal(null); handleSyncRemote(null); }}>
+                    🔄 Verificar si ya firmó
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1457,6 +1510,10 @@ export default function EntregaEquipoPage() {
         .ent-remote-url-box button { padding: 10px 16px; border: none; border-radius: 8px; background: #5E3B2E; color: #FFF; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.2s, transform 0.15s; }
         .ent-remote-url-box button.copied { background: #16A34A; transform: scale(1.04); }
         .ent-remote-copied-toast { margin: -6px 0 12px; padding: 9px 12px; border-radius: 8px; background: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; font-size: 0.84rem; font-weight: 600; animation: entSlide 0.2s ease; }
+        .ent-remote-copied-toast.warn { background: #FEF3C7; color: #92400E; border-color: #FCD34D; }
+        .ent-remote-foot-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .ent-btn-action.remote-wa { padding: 8px 12px; border-radius: 8px; font-weight: 600; font-size: 0.86rem; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; background: #DCFCE7; color: #15803D; border: 1px solid #22C55E; }
+        .ent-btn-action.remote-wa:hover { background: #BBF7D0; }
         .ent-remote-modal-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.8rem; color: #6B7280; }
         @media (max-width: 480px) {
           .ent-grid-3, .ent-grid-4 { grid-template-columns: 1fr; }
