@@ -397,6 +397,7 @@ export default function EntregaEquipoPage() {
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [syncingRemote, setSyncingRemote] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const remoteInputRef = useRef(null);
 
   // ---- Load actas on mount ----
   useEffect(() => { loadActas(); }, []);
@@ -615,25 +616,18 @@ export default function EntregaEquipoPage() {
         copied = true;
       } catch {}
     }
-    if (!copied) {
+    if (!copied && remoteInputRef.current) {
       try {
-        const ta = document.createElement('textarea');
-        ta.value = url;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.top = '-9999px';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        ta.setSelectionRange(0, url.length);
+        const input = remoteInputRef.current;
+        input.focus({ preventScroll: true });
+        input.select();
+        input.setSelectionRange(0, url.length);
         copied = document.execCommand('copy');
-        document.body.removeChild(ta);
       } catch {}
     }
     if (copied) {
       setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
+      setTimeout(() => setCopiedLink(false), 3000);
     } else {
       window.prompt('Copia este enlace (Ctrl+C):', url);
     }
@@ -1157,11 +1151,20 @@ export default function EntregaEquipoPage() {
                 Envía este enlace a <strong>{remoteModal.receptor}</strong>. Solo verá esta acta para revisarla y firmarla desde cualquier lugar.
               </p>
               <div className="ent-remote-url-box">
-                <input type="text" readOnly value={remoteModal.url} onClick={(e) => e.target.select()} />
-                <button type="button" onClick={() => handleCopyRemoteUrl(remoteModal.url)}>
-                  {copiedLink ? '✅ Copiado' : '📋 Copiar'}
+                <input ref={remoteInputRef} type="text" readOnly value={remoteModal.url} onClick={(e) => e.target.select()} />
+                <button
+                  type="button"
+                  className={copiedLink ? 'copied' : ''}
+                  onClick={() => handleCopyRemoteUrl(remoteModal.url)}
+                >
+                  {copiedLink ? '✅ ¡Copiado!' : '📋 Copiar'}
                 </button>
               </div>
+              {copiedLink && (
+                <div className="ent-remote-copied-toast">
+                  ✅ Enlace copiado al portapapeles. Ya puedes pegarlo en WhatsApp o correo.
+                </div>
+              )}
               <div className="ent-remote-modal-foot">
                 <span>Vence: {remoteModal.expiresAt ? new Date(remoteModal.expiresAt).toLocaleString('es-CO') : '72 horas'}</span>
                 <button type="button" className="ent-btn-action remote-sync" onClick={() => { setRemoteModal(null); handleSyncRemote(null); }}>
@@ -1451,7 +1454,9 @@ export default function EntregaEquipoPage() {
         .ent-remote-desc { font-size: 0.9rem; color: #4B5563; margin-bottom: 14px; }
         .ent-remote-url-box { display: flex; gap: 8px; margin-bottom: 14px; }
         .ent-remote-url-box input { flex: 1; padding: 10px 12px; border: 1px solid #D6D0C4; border-radius: 8px; font-size: 0.86rem; background: #FAF6F0; color: #111; }
-        .ent-remote-url-box button { padding: 10px 16px; border: none; border-radius: 8px; background: #5E3B2E; color: #FFF; font-weight: 600; cursor: pointer; white-space: nowrap; }
+        .ent-remote-url-box button { padding: 10px 16px; border: none; border-radius: 8px; background: #5E3B2E; color: #FFF; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.2s, transform 0.15s; }
+        .ent-remote-url-box button.copied { background: #16A34A; transform: scale(1.04); }
+        .ent-remote-copied-toast { margin: -6px 0 12px; padding: 9px 12px; border-radius: 8px; background: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; font-size: 0.84rem; font-weight: 600; animation: entSlide 0.2s ease; }
         .ent-remote-modal-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.8rem; color: #6B7280; }
         @media (max-width: 480px) {
           .ent-grid-3, .ent-grid-4 { grid-template-columns: 1fr; }
