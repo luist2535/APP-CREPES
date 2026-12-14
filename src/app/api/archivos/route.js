@@ -91,7 +91,7 @@ export async function GET(request) {
 
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     
     const user = getUserFromRequest(request);
@@ -109,8 +109,9 @@ export async function DELETE(request) {
       return NextResponse.json({ error: 'Archivo no encontrado en base de datos' }, { status: 404 });
     }
 
-    // Permisos: Solo Admin (1) o el usuario que lo subió pueden borrar
-    if (parseInt(user.rol_id) !== 1 && archivo.user_id !== user.id) {
+    // Permisos: Admin (1), autor del archivo, o rol con permiso granular archivos.eliminar_documentos
+    const canDelete = parseInt(user.rol_id) === 1 || archivo.user_id === user.id || hasActionPermission(user, 'archivos', 'eliminar_documentos', db);
+    if (!canDelete) {
       return NextResponse.json({ error: 'No tienes permisos para eliminar este archivo' }, { status: 403 });
     }
 

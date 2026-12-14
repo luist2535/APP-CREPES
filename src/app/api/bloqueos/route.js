@@ -28,11 +28,14 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     const db = getDb();
+    if (!hasPermission(user, 'bloqueos', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para crear bloqueos de horario' }, { status: 403 });
+    }
     const { pdv_id, fecha, hora_inicio, hora_fin, motivo_id, observacion } = await request.json();
     if (!pdv_id || !fecha || !hora_inicio || !hora_fin || !motivo_id) {
       return NextResponse.json({ error: 'Campos requeridos faltantes' }, { status: 400 });
@@ -78,12 +81,15 @@ export async function POST(request) {
 
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     
     const db = getDb();
+    if (!hasPermission(user, 'bloqueos', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para levantar bloqueos de horario' }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 

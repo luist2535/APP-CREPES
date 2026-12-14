@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
 import fs from 'fs';
 import path from 'path';
-// Roles que pueden asignar tickets: Admin(1), Jefe Mantenimiento(4), Jefe Sistemas(9)
-const ROLES_JEFE = [1, 4, 9];
 
 // Importar utilidades de email (dynamic import para evitar problemas de build)
 async function getEmailUtils() {
@@ -115,16 +113,16 @@ export async function PATCH(request, { params }) {
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
       body = Object.fromEntries(formData.entries());
-      
+
       const files = formData.getAll('evidencias_cierre');
       if (files && files.length > 0) {
         const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'mantenimientos');
         if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-        
+
         for (const file of files) {
           if (file.name && file.size > 0) {
             const ext = path.extname(file.name) || '.jpg';
-            const fileName = `cierre-${Date.now()}-${Math.round(Math.random()*1E9)}${ext}`;
+            const fileName = `cierre-${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
             const filePath = path.join(uploadDir, fileName);
             const arrayBuffer = await file.arrayBuffer();
             const buffer = Buffer.from(arrayBuffer);
@@ -137,17 +135,20 @@ export async function PATCH(request, { params }) {
       body = await request.json();
     }
 
-    const rolId = parseInt(user.rol_id);
+    if (!hasPermission(user, 'mantenimiento', db)) {
+      return NextResponse.json({ error: 'No tienes permiso para gestionar órdenes de mantenimiento' }, { status: 403 });
+    }
 
     const actual = db.prepare('SELECT * FROM mantenimientos WHERE id = ?').get(id);
     if (!actual) return NextResponse.json({ error: 'Ticket no encontrado' }, { status: 404 });
 
     const accion = body.accion; // 'asignar' | 'iniciar' | 'finalizar' | 'cancelar' | 'editar'
+    const canAssignOrApprove = hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
 
-    // ===== ASIGNACIÓN (solo Jefes) =====
+    // ===== ASIGNACIÓN (Jefes o roles con permiso asignar_tickets) =====
     if (accion === 'asignar') {
-      if (!ROLES_JEFE.includes(rolId)) {
-        return NextResponse.json({ error: 'Solo el Jefe de Mantenimiento o Sistemas puede asignar tickets.' }, { status: 403 });
+      if (!canAssignOrApprove) {
+        return NextResponse.json({ error: 'No tienes permisos para asignar tickets.' }, { status: 403 });
       }
       const { tecnico_id, fecha_programada, prioridad, observaciones_asignacion, checklist_tareas, categoria_id } = body;
       if (!tecnico_id || !fecha_programada) {
@@ -194,7 +195,7 @@ export async function PATCH(request, { params }) {
           },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       // Integración con el Calendario
       try {
@@ -219,9 +220,9 @@ export async function PATCH(request, { params }) {
               pdv_id, user_id, area_id, titulo, descripcion, fecha, hora_inicio, hora_fin, tipo_evento, estado
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
-            pdv_id, tecnico_id, area_id, 
-            `Ticket ${id}`, 
-            `${actual.tipo_mantenimiento} - ${actual.descripcion}`, 
+            pdv_id, tecnico_id, area_id,
+            `Ticket ${id}`,
+            `${actual.tipo_mantenimiento} - ${actual.descripcion}`,
             fecha_programada, '08:00', '10:00', // Default a mañana
             'visita', 'programado'
           );
@@ -295,7 +296,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { estado: 'En proceso' },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       return NextResponse.json({ message: `Ticket ${id} iniciado` });
     }
@@ -304,7 +305,7 @@ export async function PATCH(request, { params }) {
     if (accion === 'finalizar') {
       const { solucion_aplicada, observaciones, firma_tecnico, firma_solicitante } = body;
       let { checklist_completado } = body;
-      
+
       if (!solucion_aplicada) {
         return NextResponse.json({ error: 'La solución aplicada es obligatoria' }, { status: 400 });
       }
@@ -316,9 +317,9 @@ export async function PATCH(request, { params }) {
           checklist_completado = null;
         }
       }
-      
+
       const detallesCambio = { solucion_aplicada };
-      
+
       // Actualizar checklist si viene
       if (checklist_completado) {
         db.prepare('UPDATE mantenimientos SET checklist_tareas = ? WHERE id = ?').run(JSON.stringify(checklist_completado), id);
@@ -360,7 +361,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { estado: 'Por Aprobar', solucion_aplicada, evidencias: evidenciasFinales.length },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       // --- NOTIFICACIÓN: Ticket enviado a aprobación (Por Aprobar) ---
       (async () => {
@@ -409,8 +410,11 @@ export async function PATCH(request, { params }) {
       return NextResponse.json({ message: 'Ticket enviado a revisión de Jefe de Mantenimiento (Por Aprobar)' });
     }
 
-    // ===== APROBAR (JEFE DE MANTENIMIENTO) =====
+    // ===== APROBAR (JEFE O ROL CON PERMISO DE SUPERVISIÓN) =====
     if (accion === 'aprobar') {
+      if (!canAssignOrApprove) {
+        return NextResponse.json({ error: 'No tienes permisos para aprobar el cierre de este ticket.' }, { status: 403 });
+      }
       const { firma_jefe, observaciones_aprobacion } = body;
       if (!firma_jefe) {
         return NextResponse.json({ error: 'La firma del Jefe de Mantenimiento es requerida para cerrar la gestión' }, { status: 400 });
@@ -442,7 +446,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { estado: 'Finalizado', observaciones_aprobacion: observaciones_aprobacion || 'Aprobado' },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       // --- NOTIFICACIÓN: Ticket aprobado ---
       (async () => {
@@ -490,6 +494,9 @@ export async function PATCH(request, { params }) {
 
     // ===== DEVOLVER AL TÉCNICO (RECHAZO DE CIERRE) =====
     if (accion === 'devolver') {
+      if (!canAssignOrApprove) {
+        return NextResponse.json({ error: 'No tienes permisos para devolver tickets al técnico.' }, { status: 403 });
+      }
       const { motivo_devolucion } = body;
       if (!motivo_devolucion) {
         return NextResponse.json({ error: 'Debes indicar el motivo por el cual devuelves el ticket al técnico' }, { status: 400 });
@@ -519,7 +526,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { estado: 'En proceso', motivo_devolucion },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       // --- NOTIFICACIÓN: Ticket devuelto ---
       (async () => {
@@ -552,6 +559,9 @@ export async function PATCH(request, { params }) {
 
     // ===== CANCELAR =====
     if (accion === 'cancelar') {
+      if (!canAssignOrApprove && actual.user_id_registro !== user.id) {
+        return NextResponse.json({ error: 'No tienes permisos para cancelar este ticket.' }, { status: 403 });
+      }
       const { motivo } = body;
       db.prepare(`UPDATE mantenimientos SET estado = 'Cancelado', observaciones = COALESCE(?, observaciones) WHERE id = ?`).run(motivo || null, id);
 
@@ -572,7 +582,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { estado: 'Cancelado', motivo: motivo || 'Sin motivo' },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       return NextResponse.json({ message: `Ticket ${id} cancelado` });
     }
@@ -597,7 +607,7 @@ export async function PATCH(request, { params }) {
           registro_afectado: id,
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       return NextResponse.json({ message: 'Evidencias actualizadas' });
     }
@@ -638,7 +648,7 @@ export async function PATCH(request, { params }) {
           },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       return NextResponse.json({ message: 'Ticket actualizado' });
     }
@@ -672,7 +682,7 @@ export async function PATCH(request, { params }) {
           datos_despues: { solucion_aplicada: solucion_aplicada || null, observaciones: observaciones || null, nuevas_evidencias: fileUrls.length },
           request
         });
-      } catch (e) {}
+      } catch (e) { }
 
       return NextResponse.json({ message: 'Avance del trabajo guardado correctamente' });
     }

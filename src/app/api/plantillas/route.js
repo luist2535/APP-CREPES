@@ -27,20 +27,19 @@ export async function GET(request) {
 
 export async function PUT(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
-    const rol = parseInt(user.rol_id);
-    const isJefe = [3, 4, 5, 6, 7, 9].includes(rol);
-    const isAdmin = rol === 1 || rol === 2;
-
-    if (!isAdmin && !isJefe) {
+    const db = getDb();
+    if (!hasPermission(user, 'plantillas', db)) {
       return NextResponse.json({ error: 'No tiene permisos para modificar plantillas' }, { status: 403 });
     }
 
-    const db = getDb();
+    const rol = parseInt(user.rol_id);
+    const isAdminOrCoord = rol === 1 || rol === 2;
+
     const body = await request.json();
     const { id, campos, nombre, descripcion, guardarComoNuevaVersion, notaVersion, accion, targetVersion } = body;
 
@@ -53,7 +52,7 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'Plantilla no encontrada' }, { status: 404 });
     }
 
-    if (isJefe) {
+    if (!isAdminOrCoord) {
       const getAreaIdFromRol = (rolId) => {
         const r = parseInt(rolId);
         if (r === 2 || r === 10) return 1; // Operaciones
@@ -67,7 +66,7 @@ export async function PUT(request) {
       };
       
       const userAreaId = getAreaIdFromRol(rol);
-      if (userAreaId !== template.area_id) {
+      if (userAreaId !== null && userAreaId !== template.area_id) {
         return NextResponse.json({ error: 'No está autorizado para modificar la plantilla de esta área' }, { status: 403 });
       }
     }

@@ -4,6 +4,44 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
+import { checkClientPermission } from '@/lib/permissions-config';
+
+const ROUTE_MODULE_MAP = {
+  '/dashboard': 'dashboard',
+  '/territorial': 'territorial',
+  '/calendario': 'calendario',
+  '/visitas': 'visitas',
+  '/bloqueos': 'bloqueos',
+  '/equipos': 'equipos',
+  '/solicitudes': 'solicitudes',
+  '/reportes': 'reportes',
+  '/archivos': 'archivos',
+  '/admin': 'admin',
+  '/mantenimiento': 'mantenimiento',
+  '/auditoria': 'auditoria',
+  '/calidad-bpm': 'calidad-bpm',
+  '/actas_entrega': 'actas_entrega',
+  '/equipos/entrega': 'actas_entrega',
+  '/plantillas': 'plantillas'
+};
+
+function resolveModuleForRoute(pathname, searchStr = '') {
+  if (!pathname) return 'dashboard';
+  if (pathname === '/equipos/entrega' || pathname.startsWith('/equipos/entrega/')) {
+    return 'actas_entrega';
+  }
+  if (pathname === '/visitas' && searchStr) {
+    try {
+      const params = new URLSearchParams(searchStr);
+      if (params.get('tab') === 'templates') return 'plantillas';
+    } catch (e) { }
+  }
+  if (ROUTE_MODULE_MAP[pathname]) return ROUTE_MODULE_MAP[pathname];
+  const matchedPrefix = Object.keys(ROUTE_MODULE_MAP)
+    .sort((a, b) => b.length - a.length)
+    .find(prefix => prefix !== '/' && pathname.startsWith(prefix + '/'));
+  return matchedPrefix ? ROUTE_MODULE_MAP[matchedPrefix] : null;
+}
 
 // =============================================
 // CONFIGURACIÓN DE TIMEOUT POR INACTIVIDAD
@@ -458,12 +496,12 @@ export default function DashboardLayout({ children }) {
                 try {
                   const saved = JSON.parse(localStorage.getItem(readKey) || '[]');
                   if (Array.isArray(saved)) readSet = new Set(saved);
-                } catch (e) {}
+                } catch (e) { }
                 setAllNotifications(list.map(n => ({ ...n, isRead: readSet.has(String(n.id || n.created_at)) })));
                 const unread = list.filter(n => !readSet.has(String(n.id || n.created_at)));
                 setNotifications(unread);
               })
-              .catch(() => {});
+              .catch(() => { });
           };
           loadNotifs();
           const notifInterval = setInterval(loadNotifs, 25000);
@@ -586,10 +624,20 @@ export default function DashboardLayout({ children }) {
       const prev = JSON.parse(localStorage.getItem(readKey) || '[]');
       const nextIds = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...allNotifications.map(n => String(n.id || n.created_at))]));
       localStorage.setItem(readKey, JSON.stringify(nextIds.slice(-250)));
-    } catch (e) {}
+    } catch (e) { }
     setNotifications([]);
     setAllNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
   };
+
+  // Guardia de navegación directa por URL según rol y permisos personalizados
+  useEffect(() => {
+    if (loading || !user || !pathname || pathname === '/dashboard') return;
+    const liveSearch = typeof window !== 'undefined' ? window.location.search : currentSearch;
+    const modKey = resolveModuleForRoute(pathname, liveSearch);
+    if (modKey && !checkClientPermission(user, modKey)) {
+      router.replace('/dashboard');
+    }
+  }, [loading, user, pathname, currentSearch, router]);
 
   if (loading) {
     return (
@@ -626,76 +674,15 @@ export default function DashboardLayout({ children }) {
 
   if (!user) return null;
 
-  // Role permissions mapping for sidebar
+  // Permisos de módulos unificados con src/lib/permissions-config.js
   const hasAccess = (path) => {
-    const rol = parseInt(user.rol_id);
-    if (rol === 1) return true; // Admin has access to all
-
-    const moduleMap = {
-      '/dashboard': 'dashboard',
-      '/territorial': 'territorial',
-      '/calendario': 'calendario',
-      '/visitas': 'visitas',
-      '/bloqueos': 'bloqueos',
-      '/equipos': 'equipos',
-      '/solicitudes': 'solicitudes',
-      '/reportes': 'reportes',
-      '/archivos': 'archivos',
-      '/admin': 'admin',
-      '/mantenimiento': 'mantenimiento',
-      '/auditoria': 'auditoria',
-      '/calidad-bpm': 'calidad-bpm',
-      '/actas_entrega': 'actas_entrega',
-      '/plantillas': 'plantillas'
-    };
-    const modKey = moduleMap[path];
-    if (modKey && user.permisos_adicionales && user.permisos_adicionales[modKey] !== undefined) {
-      return Boolean(user.permisos_adicionales[modKey].permitido);
-    }
-
-    // Roles list groupings
-    const jefesYCoordinador = [2, 3, 4, 5, 6, 7, 9];
-    const auxiliares = [10, 11, 12, 13, 14, 15, 16];
-    const todosOperacionales = [...jefesYCoordinador, ...auxiliares];
-
-    switch (path) {
-      case '/dashboard':
-        return true;
-      case '/territorial':
-        return [2, 8].includes(rol);
-      case '/calendario':
-        return [2, 8, 17, ...todosOperacionales].includes(rol);
-      case '/visitas':
-        return [2, 17, ...todosOperacionales].includes(rol);
-      case '/bloqueos':
-        return [2].includes(rol);
-      case '/equipos':
-        return [2, 4, 9, 12, 16].includes(rol);
-      case '/solicitudes':
-        return [1, 2, 4, 9, 12, 16, 17].includes(rol);
-      case '/reportes':
-        return [1, 2, 3, 4, 5, 6, 7, 8, 9].includes(rol);
-      case '/archivos':
-        return true;
-      case '/admin':
-        return rol === 1;
-      case '/mantenimiento':
-        // Admin, Jefe Mantenimiento (4), Aux Mantenimiento (12), Jefe Sistemas (9), Aux Sistemas (16), Coordinador (2), Calidad roles
-        return [1, 2, 3, 4, 5, 6, 9, 12, 16].includes(rol);
-      case '/auditoria':
-        // Módulo de Bitácora Sistema: accesible para Administradores (1) y Jefe de Sistemas (9), o vía permisos personalizados
-        return [1, 9].includes(rol);
-      case '/calidad-bpm':
-        // Módulo BPM Calidad: Admin (1), Supervisor Calidad (5), Auxiliar Calidad (13), Coordinador (2)
-        return [1, 2, 5, 13].includes(rol);
-      case '/actas_entrega':
-        return [1, 2, 4, 9, 12, 16].includes(rol);
-      case '/plantillas':
-        return [1, 2, 5, 13].includes(rol);
-      default:
-        return false;
-    }
+    const modKey = resolveModuleForRoute(path, '');
+    if (!modKey) return false;
+    return checkClientPermission(user, modKey);
   };
+
+  const activeRouteModKey = resolveModuleForRoute(pathname, currentSearch);
+  const isCurrentRouteUnauthorized = pathname !== '/dashboard' && activeRouteModKey && !checkClientPermission(user, activeRouteModKey);
 
   const sections = [
     {
@@ -1120,7 +1107,7 @@ export default function DashboardLayout({ children }) {
               }}
               title="Búsqueda rápida en todo el sistema (Ctrl + K)"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               <span>Buscar ticket, equipo, PDV...</span>
               <kbd style={{ background: '#fff', border: '1px solid #D1C7BD', borderRadius: '5px', padding: '1px 6px', fontSize: '0.66rem', fontWeight: 800, color: '#3D2314' }}>Ctrl K</kbd>
             </button>
@@ -1168,7 +1155,7 @@ export default function DashboardLayout({ children }) {
                             const prev = JSON.parse(localStorage.getItem(readKey) || '[]');
                             const nextIds = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...notifications.map(n => String(n.id || n.created_at))]));
                             localStorage.setItem(readKey, JSON.stringify(nextIds.slice(-200)));
-                          } catch (e) {}
+                          } catch (e) { }
                           setNotifications([]);
                         }}
                         style={{
@@ -1382,7 +1369,7 @@ export default function DashboardLayout({ children }) {
                 onClick={() => setSpotlightOpen(true)}
                 aria-label="Buscador global"
               >
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.3"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.3"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               </button>
               <button
                 style={{ position: 'relative', cursor: 'pointer', background: 'none', border: 'none', padding: '8px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '44px', minHeight: '44px' }}
@@ -1420,7 +1407,7 @@ export default function DashboardLayout({ children }) {
                             const prev = JSON.parse(localStorage.getItem(readKey) || '[]');
                             const nextIds = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...notifications.map(n => String(n.id || n.created_at))]));
                             localStorage.setItem(readKey, JSON.stringify(nextIds.slice(-200)));
-                          } catch (e) {}
+                          } catch (e) { }
                           setNotifications([]);
                         }}
                         style={{
@@ -1608,7 +1595,13 @@ export default function DashboardLayout({ children }) {
         </header>
 
         <main id="main-content" className="page-container animate-fade-in">
-          {children}
+          {isCurrentRouteUnauthorized ? (
+            <div style={{ padding: '48px 24px', textAlign: 'center', color: '#6B3A2A' }}>
+              <div style={{ fontSize: '2.2rem', marginBottom: '10px' }}>🔒</div>
+              <h3 style={{ margin: '0 0 6px 0', color: '#2C1810' }}>Módulo restringido para tu cargo</h3>
+              <p style={{ margin: 0, color: '#6B5B52', fontSize: '0.9rem' }}>Redirigiendo al panel principal...</p>
+            </div>
+          ) : children}
         </main>
 
         {/* Bottom Navigation Bar for Mobile */}
@@ -1622,35 +1615,62 @@ export default function DashboardLayout({ children }) {
             <span className="bottom-nav-label">Inicio</span>
           </Link>
 
-          <Link href="/territorial" className={`bottom-nav-item ${pathname === '/territorial' ? 'active-custom' : ''}`}>
-            <span className="bottom-nav-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
-            </span>
-            <span className="bottom-nav-label">Operación</span>
-          </Link>
+          {hasAccess('/territorial') ? (
+            <Link href="/territorial" className={`bottom-nav-item ${pathname === '/territorial' ? 'active-custom' : ''}`}>
+              <span className="bottom-nav-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
+              </span>
+              <span className="bottom-nav-label">Operación</span>
+            </Link>
+          ) : hasAccess('/calendario') ? (
+            <Link href="/calendario" className={`bottom-nav-item ${pathname === '/calendario' ? 'active-custom' : ''}`}>
+              <span className="bottom-nav-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+              </span>
+              <span className="bottom-nav-label">Agenda</span>
+            </Link>
+          ) : null}
 
-          <div className="bottom-nav-fab-wrapper">
-            <button className="bottom-nav-fab" aria-label="Nueva Visita" onClick={() => router.push('/visitas')} title="Nueva Visita">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-            </button>
-          </div>
+          {hasAccess('/visitas') && (
+            <div className="bottom-nav-fab-wrapper">
+              <button className="bottom-nav-fab" aria-label="Nueva Visita" onClick={() => router.push('/visitas')} title="Nueva Visita">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+            </div>
+          )}
 
-          <Link href="/reportes" className={`bottom-nav-item ${pathname === '/reportes' ? 'active-custom' : ''}`}>
-            <span className="bottom-nav-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="20" x2="18" y2="10" />
-                <line x1="12" y1="20" x2="12" y2="4" />
-                <line x1="6" y1="20" x2="6" y2="14" />
-              </svg>
-            </span>
-            <span className="bottom-nav-label">Reportes</span>
-          </Link>
+          {hasAccess('/reportes') ? (
+            <Link href="/reportes" className={`bottom-nav-item ${pathname === '/reportes' ? 'active-custom' : ''}`}>
+              <span className="bottom-nav-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="20" x2="18" y2="10" />
+                  <line x1="12" y1="20" x2="12" y2="4" />
+                  <line x1="6" y1="20" x2="6" y2="14" />
+                </svg>
+              </span>
+              <span className="bottom-nav-label">Reportes</span>
+            </Link>
+          ) : hasAccess('/archivos') ? (
+            <Link href="/archivos" className={`bottom-nav-item ${pathname === '/archivos' ? 'active-custom' : ''}`}>
+              <span className="bottom-nav-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              </span>
+              <span className="bottom-nav-label">Archivos</span>
+            </Link>
+          ) : null}
 
           <button onClick={() => setSidebarOpen(true)} className={`bottom-nav-item button-reset`}>
             <span className="bottom-nav-icon">
@@ -2360,8 +2380,8 @@ export default function DashboardLayout({ children }) {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 18px', borderBottom: '1px solid #E5D8CC', background: '#FAF6F0' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3D2314" strokeWidth="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3D2314" strokeWidth="2.4"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+              |              <input
                 ref={spotlightInputRef}
                 type="text"
                 value={spotlightQuery}

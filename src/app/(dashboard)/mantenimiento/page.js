@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { checkClientActionPermission } from '@/lib/permissions-config';
 import {
   DndContext,
   closestCenter,
@@ -1391,10 +1392,10 @@ export default function MantenimientoPage() {
         setCurrentUser(d.user);
         const rolInt = parseInt(d.user.rol_id || 0);
         const rolNombre = (d.user.rol || d.user.rol_nombre || '').toLowerCase();
-        const perms = d.user.permisos_adicionales || {};
-        const esJefeUser = [1, 4, 9].includes(rolInt) || Boolean(perms['mantenimiento.asignar_tickets']?.permitido) || Boolean(perms['mantenimiento.gestionar_tablero']?.permitido);
-        if (!esJefeUser && rolInt !== 1 && !Boolean(perms['mantenimiento.gestionar_tablero']?.permitido)) {
-          if (rolInt === 12 || rolNombre.includes('mantenimiento')) {
+        const canBoard = checkClientActionPermission(d.user, 'mantenimiento', 'gestionar_tablero');
+        const canAssign = checkClientActionPermission(d.user, 'mantenimiento', 'asignar_tickets');
+        if (!canBoard && !canAssign && rolInt !== 1) {
+          if (rolInt === 12 || rolInt === 16 || rolNombre.includes('mantenimiento') || rolNombre.includes('auxiliar de sistemas')) {
             setActiveTab('ejecucion');
           } else if (rolInt === 5 || rolInt === 13 || rolNombre.includes('calidad')) {
             setActiveTab('nuevo');
@@ -1419,17 +1420,16 @@ export default function MantenimientoPage() {
 
   const rolIdInt = currentUser ? parseInt(currentUser.rol_id || 0) : 0;
   const rolNombre = (currentUser?.rol || currentUser?.rol_nombre || '').toLowerCase();
-  const permsAdic = currentUser?.permisos_adicionales || {};
-  const tienePermGranular = (actionKey) => Boolean(permsAdic[actionKey]?.permitido);
 
   const esAdmin = rolIdInt === 1 || rolNombre.includes('administrador');
-  const esJefe = currentUser && ([1, 4, 9].includes(rolIdInt) || tienePermGranular('mantenimiento.asignar_tickets') || tienePermGranular('mantenimiento.gestionar_tablero'));
-  const esTecnicoMantenimiento = !esJefe && !esAdmin && (rolIdInt === 12 || rolNombre.includes('mantenimiento') || tienePermGranular('mantenimiento.ver_asignados'));
-  const esSistemasCalidad = !esJefe && !esAdmin && !esTecnicoMantenimiento && (rolIdInt === 5 || rolIdInt === 13 || rolNombre.includes('calidad'));
+  const puedeAsignarTickets = currentUser ? checkClientActionPermission(currentUser, 'mantenimiento', 'asignar_tickets') : false;
+  const puedeVerTablero = currentUser ? checkClientActionPermission(currentUser, 'mantenimiento', 'gestionar_tablero') : false;
+  const puedeVerIndicadores = currentUser ? checkClientActionPermission(currentUser, 'mantenimiento', 'ver_indicadores') : false;
+  const puedeExportarExcel = currentUser ? checkClientActionPermission(currentUser, 'mantenimiento', 'exportar_excel') : false;
 
-  const puedeVerTablero = esAdmin || esJefe || (!esTecnicoMantenimiento && !esSistemasCalidad) || tienePermGranular('mantenimiento.gestionar_tablero');
-  const puedeVerIndicadores = esAdmin || esJefe || (!esTecnicoMantenimiento && !esSistemasCalidad) || tienePermGranular('mantenimiento.ver_indicadores');
-  const puedeExportarExcel = esAdmin || esJefe || tienePermGranular('mantenimiento.exportar_excel');
+  const esJefe = Boolean(currentUser && (esAdmin || puedeAsignarTickets));
+  const esTecnicoMantenimiento = !esJefe && !esAdmin && !puedeVerTablero && (rolIdInt === 12 || rolIdInt === 16 || rolNombre.includes('mantenimiento'));
+  const esSistemasCalidad = !esJefe && !esAdmin && !puedeVerTablero && !esTecnicoMantenimiento && (rolIdInt === 5 || rolIdInt === 13 || rolNombre.includes('calidad'));
 
   const handlePrintMantenimientoPDF = async (ticket) => {
     if (!ticket) return;

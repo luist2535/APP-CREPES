@@ -56,7 +56,7 @@ export async function GET(request) {
 
 export async function PUT(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     
     const user = getUserFromRequest(request);
@@ -71,6 +71,9 @@ export async function PUT(request) {
     }
     
     const db = getDb();
+    if (!hasPermission(user, 'territorial', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para cambiar el estado territorial de un PDV' }, { status: 403 });
+    }
     const pdv = db.prepare('SELECT * FROM pdv WHERE id = ?').get(pdv_id);
     
     if (!pdv) {

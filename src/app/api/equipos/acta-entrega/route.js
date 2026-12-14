@@ -8,13 +8,16 @@ import Excel from 'exceljs';
 // ============================================
 export async function GET(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'actas_entrega', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a Actas de Entrega' }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const action = searchParams.get('action');
@@ -60,6 +63,8 @@ export async function GET(request) {
     let query = `
       SELECT a.id, a.fecha, a.quien_recibe, a.cedula_recibe, a.cargo, a.area, a.ciudad,
              a.tipo_ubicacion, a.estado, a.observaciones, a.nombre_entrega,
+             a.remote_status, a.remote_url, a.remote_expires_at,
+             CASE WHEN a.firma_recibe IS NOT NULL AND a.firma_recibe != '' THEN 1 ELSE 0 END as has_firma_recibe,
              a.created_at, a.updated_at, a.fecha_firma,
              u1.nombre as creador_nombre,
              u2.nombre as firmador_nombre
@@ -96,13 +101,16 @@ export async function GET(request) {
 // ============================================
 export async function POST(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'actas_entrega', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para crear Actas de Entrega' }, { status: 403 });
+    }
     const body = await request.json();
 
     const {
@@ -167,13 +175,16 @@ export async function POST(request) {
 // ============================================
 export async function PUT(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'actas_entrega', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para firmar Actas de Entrega' }, { status: 403 });
+    }
     const body = await request.json();
 
     const { id, nombreEntrega, cedulaEntrega, firmaEntrega, firmaRecibe } = body;
@@ -227,18 +238,25 @@ export async function PUT(request) {
 // ============================================
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'actas_entrega', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a Actas de Entrega' }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
 
-    const prevActa = db.prepare('SELECT id, quien_recibe, cedula_recibe, ciudad, estado FROM actas_entrega WHERE id = ?').get(parseInt(id));
+    const prevActa = db.prepare('SELECT id, quien_recibe, cedula_recibe, ciudad, estado, creado_por FROM actas_entrega WHERE id = ?').get(parseInt(id));
+    const canDeleteActa = [1, 2, 4, 9].includes(parseInt(user.rol_id)) || prevActa?.creado_por === user.id || hasActionPermission(user, 'equipos', 'eliminar', db);
+    if (!canDeleteActa) {
+      return NextResponse.json({ error: 'Solo jefes o el creador pueden eliminar actas de entrega' }, { status: 403 });
+    }
     db.prepare('DELETE FROM actas_entrega WHERE id = ?').run(parseInt(id));
 
     const { logAudit } = require('@/lib/audit');

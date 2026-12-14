@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { processSignatureImageFile } from '@/lib/signatureUtils';
+import { checkDefaultActionPermission } from '@/lib/permissions-config';
 
 function AdminContent() {
   const searchParams = useSearchParams();
@@ -2137,15 +2138,7 @@ function AdminContent() {
                                   {rolesPermisosData.granularActions[mod.key].map(action => {
                                     const actionKey = `${mod.key}.${action.key}`;
                                     const customActionEntry = rolesPermisosData.customPermissions.find(cp => cp.rol_id === currentRole.id && cp.modulo === actionKey);
-                                    const sensitiveActions = ['eliminar', 'eliminar_documentos', 'admin_carpetas', 'firmar_jefe'];
-                                    let isDefaultActionAllowed = sensitiveActions.includes(action.key) ? [1, 2, 3, 4, 5, 6, 7, 8, 9].includes(currentRole.id) : true;
-                                    if (mod.key === 'mantenimiento') {
-                                      if (action.key === 'exportar_excel' || action.key === 'asignar_tickets') {
-                                        isDefaultActionAllowed = [1, 4, 9].includes(currentRole.id);
-                                      } else if (action.key === 'gestionar_tablero' || action.key === 'ver_indicadores') {
-                                        if ([12, 5, 13].includes(currentRole.id)) isDefaultActionAllowed = false;
-                                      }
-                                    }
+                                    const isDefaultActionAllowed = checkDefaultActionPermission(currentRole.id, mod.key, action.key);
                                     const isActionAllowed = isAdmin ? true : (customActionEntry !== undefined ? Boolean(customActionEntry.permitido) : isDefaultActionAllowed);
 
                                     return (

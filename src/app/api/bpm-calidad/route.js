@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
 
 // Importar utilidades BPM
 const bpmExcel = require('@/lib/bpm-excel');
@@ -10,6 +10,11 @@ export async function GET(request) {
   try {
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+
+    const dbCheck = getDb();
+    if (!hasPermission(user, 'calidad-bpm', dbCheck)) {
+      return NextResponse.json({ error: 'No tienes permisos para modificar la Matriz BPM' }, { status: 403 });
+    }
 
     const { searchParams } = new URL(request.url);
     const area = searchParams.get('area') || 'ALMACÉN';
@@ -22,6 +27,9 @@ export async function GET(request) {
     }
 
     const db = getDb();
+    if (!hasPermission(user, 'calidad-bpm', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a la Matriz BPM' }, { status: 403 });
+    }
 
     // Obtener calificaciones del mes seleccionado
     const mesIndex = bpmExcel.MESES.indexOf(mes.toUpperCase());
@@ -56,6 +64,11 @@ export async function POST(request) {
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
+    const dbCheck = getDb();
+    if (!hasPermission(user, 'calidad-bpm', dbCheck)) {
+      return NextResponse.json({ error: 'No tienes permisos para modificar la Matriz BPM' }, { status: 403 });
+    }
+
     const body = await request.json();
     const { area, row, semanaNumero, valor } = body;
 
@@ -73,6 +86,9 @@ export async function POST(request) {
     // Si valor es null, eliminar la calificación
     if (valor === null || valor === undefined || valor === '') {
       const db = getDb();
+    if (!hasPermission(user, 'calidad-bpm', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a la Matriz BPM' }, { status: 403 });
+    }
       const prevVal = db.prepare('SELECT valor FROM bpm_calificaciones WHERE area = ? AND row_number = ? AND semana_numero = ?').get(area, row, semanaNumero);
       db.prepare(`
         DELETE FROM bpm_calificaciones
@@ -108,6 +124,9 @@ export async function POST(request) {
     }
 
     const db = getDb();
+    if (!hasPermission(user, 'calidad-bpm', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a la Matriz BPM' }, { status: 403 });
+    }
 
     const prevVal = db.prepare('SELECT valor FROM bpm_calificaciones WHERE area = ? AND row_number = ? AND semana_numero = ?').get(area, row, semanaNumero);
 

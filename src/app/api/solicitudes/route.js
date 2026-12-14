@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
 import { sendNotificationEmail } from '@/lib/email';
 
 export async function GET(request) {
@@ -9,6 +9,9 @@ export async function GET(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'solicitudes', db)) {
+      return NextResponse.json({ error: 'No tienes permiso para acceder a Solicitudes' }, { status: 403 });
+    }
     const rolId = parseInt(user.rol_id);
 
     // Fetch pdv_id directly from database for session robustness
@@ -54,6 +57,9 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasActionPermission(user, 'solicitudes', 'crear', db)) {
+      return NextResponse.json({ error: 'No tienes permiso para crear solicitudes' }, { status: 403 });
+    }
     const body = await request.json();
     const { area_id, titulo, descripcion, urgencia } = body;
 
@@ -143,6 +149,9 @@ export async function PUT(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasActionPermission(user, 'solicitudes', 'gestionar', db)) {
+      return NextResponse.json({ error: 'No tienes permiso para gestionar solicitudes' }, { status: 403 });
+    }
     const body = await request.json();
     const { id, action } = body;
 
@@ -151,8 +160,7 @@ export async function PUT(request) {
     }
 
     if (action === 'convertir_ticket') {
-      const rolInt = parseInt(user.rol_id);
-      if (![1, 2, 4, 9, 12, 16].includes(rolInt)) {
+      if (!hasPermission(user, 'mantenimiento', db)) {
         return NextResponse.json({ error: 'No autorizado para generar tickets técnicos' }, { status: 403 });
       }
 
@@ -275,13 +283,10 @@ export async function DELETE(request) {
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     
-    // Only Admin (1) and Coordinator (2) can delete requests
-    const rolId = parseInt(user.rol_id);
-    if (rolId !== 1 && rolId !== 2) {
+    const db = getDb();
+    if (!hasActionPermission(user, 'solicitudes', 'eliminar', db)) {
       return NextResponse.json({ error: 'No autorizado para eliminar solicitudes' }, { status: 403 });
     }
-
-    const db = getDb();
     const { searchParams } = new URL(request.url);
     const idsStr = searchParams.get('ids');
     if (!idsStr) return NextResponse.json({ error: 'Faltan IDs' }, { status: 400 });

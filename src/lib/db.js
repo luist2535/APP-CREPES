@@ -202,6 +202,17 @@ function getDb() {
       `);
     } catch (e) {}
 
+    // Migración para columnas de firma remota en actas_entrega
+    for (const colDef of [
+      'remote_token TEXT',
+      'remote_url TEXT',
+      'remote_status TEXT',
+      'remote_sent_at TEXT',
+      'remote_expires_at TEXT',
+    ]) {
+      try { db.exec(`ALTER TABLE actas_entrega ADD COLUMN ${colDef}`); } catch (e) {}
+    }
+
     // Migración para separar Techos, Paredes y Pisos en plantillas existentes
     try {
       const plantillas = db.prepare("SELECT id, campos FROM plantillas WHERE campos LIKE '%techos, paredes%'").all();
@@ -361,6 +372,12 @@ function getDb() {
     } catch (e) {
       console.error('Error auto-importando activos fijos de Logika:', e);
     }
+
+    // Limpieza de caracteres '|' heredados en auditoría de permisos y usuarios
+    try {
+      db.prepare("UPDATE roles_permisos_adicionales SET otorgado_por = TRIM(REPLACE(otorgado_por, '|', '')) WHERE otorgado_por LIKE '%|%'").run();
+      db.prepare("UPDATE users SET nombre = TRIM(REPLACE(nombre, '|', '')) WHERE nombre LIKE '%|%'").run();
+    } catch (e) {}
   }
   return db;
 }

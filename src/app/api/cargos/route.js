@@ -81,8 +81,9 @@ export async function POST(request) {
         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
       `);
 
+      const cleanNombre = String(user.nombre || 'Administrador').replace(/\|/g, '').trim();
       for (const p of sourcePermisos) {
-        insertPermiso.run(newRolId, p.modulo, p.permitido, `${user.nombre} (Duplicado)`);
+        insertPermiso.run(newRolId, p.modulo, p.permitido, `${cleanNombre} (Duplicado)`);
       }
 
       const { logAudit } = require('@/lib/audit');

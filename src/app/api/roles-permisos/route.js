@@ -49,7 +49,8 @@ export async function POST(request) {
     }
 
     const valPermitido = permitido ? 1 : 0;
-    const otorgadoPor = `${user.nombre || 'Administrador'} (ID: ${user.id})`;
+    const cleanNombre = String(user.nombre || 'Administrador').replace(/\|/g, '').trim();
+    const otorgadoPor = `${cleanNombre} (ID: ${user.id})`;
     const rolRow = db.prepare('SELECT nombre FROM roles WHERE id = ?').get(parseInt(rol_id));
     const prevPerm = db.prepare('SELECT permitido FROM roles_permisos_adicionales WHERE rol_id = ? AND modulo = ?').get(parseInt(rol_id), modulo);
 

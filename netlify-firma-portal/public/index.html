@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Firma de Acta de Entrega</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="badge">Acta de Entrega de Equipos</div>
+      <h1>Firma Remota de Recepción</h1>
+      <p class="subtitle">Revisa los equipos asignados y registra tu firma para confirmar la entrega.</p>
+    </header>
+
+    <section id="loading-box" class="card center">
+      <div class="spinner"></div>
+      <p>Cargando documento...</p>
+    </section>
+
+    <section id="error-box" class="card center hidden">
+      <div class="status-icon">⚠️</div>
+      <h2 id="error-title">Enlace no disponible</h2>
+      <p id="error-msg" class="muted"></p>
+    </section>
+
+    <section id="signed-box" class="card center hidden">
+      <div class="status-icon">✅</div>
+      <h2>¡Firma registrada exitosamente!</h2>
+      <p class="muted">Tu firma ya quedó guardada. Puedes cerrar esta ventana.</p>
+      <p id="signed-at" class="meta"></p>
+    </section>
+
+    <section id="acta-box" class="hidden">
+      <div class="card">
+        <h2>👤 Datos del Receptor</h2>
+        <div class="info-grid" id="receptor-info"></div>
+      </div>
+
+      <div class="card">
+        <h2>💻 Equipos a Recibir (<span id="equipos-count">0</span>)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Descripción</th>
+                <th>Tipo</th>
+                <th>Placa</th>
+                <th>Marca</th>
+                <th>Modelo</th>
+                <th>Serie</th>
+              </tr>
+            </thead>
+            <tbody id="equipos-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="obs-card" class="card hidden">
+        <h2>📝 Observaciones</h2>
+        <p id="obs-text" class="obs-text"></p>
+      </div>
+
+      <div class="card legal-card">
+        <p>
+          Por medio de este formato se hace entrega de los dispositivos tecnológicos requeridos para desempeñar
+          adecuadamente sus funciones dentro de la compañía. Recuerde que el cuidado, correcto trato y funcionamiento
+          del dispositivo es de su absoluta responsabilidad. No está autorizado la instalación de software en los
+          equipos salvo aquellos aplicativos autorizados por Tecnología e instalados únicamente por el personal de
+          dicha área. En caso de pérdida, robo, daño, uso indebido e instalación de software no autorizado en el
+          equipo y/o de sus componentes, será objeto de investigación por parte del área de Gestión Humana y Seguridad
+          para los correspondientes procesos disciplinarios.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>✍️ Firma de Quien Recibe</h2>
+        <p class="muted small">Toca el botón para abrir el recuadro de firma sin que la pantalla se mueva.</p>
+
+        <div id="sig-preview-box" class="sig-preview-box hidden">
+          <img id="sig-preview-img" alt="Firma capturada" />
+          <div class="sig-preview-actions">
+            <button type="button" id="open-modal-edit-btn" class="btn-secondary">✏️ Volver a firmar</button>
+            <button type="button" id="remove-sig-btn" class="btn-secondary danger-text">🗑️ Borrar</button>
+          </div>
+        </div>
+
+        <button type="button" id="open-sign-modal-btn" class="btn-open-sign">
+          ✍️ Tocar aquí para firmar
+        </button>
+
+        <div id="submit-error" class="alert-error hidden"></div>
+
+        <button type="button" id="submit-btn" class="btn-primary" disabled>
+          Enviar Firma
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Ventana emergente de firma (bloquea el scroll del celular) -->
+  <div id="sign-modal" class="sign-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="sign-modal-card">
+      <div class="sign-modal-header">
+        <h3 id="modal-title">✍️ Registra tu firma</h3>
+        <button type="button" id="close-modal-btn" class="modal-close-btn" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-mode="draw">Dibujar firma</button>
+        <button type="button" class="tab-btn" data-mode="upload">Subir imagen</button>
+      </div>
+
+      <div id="draw-panel" class="draw-panel">
+        <p class="pad-hint">Firma con el dedo dentro del recuadro</p>
+        <div class="canvas-wrap">
+          <canvas id="signature-canvas"></canvas>
+        </div>
+      </div>
+
+      <div id="upload-panel" class="upload-panel hidden">
+        <label class="upload-dropzone" for="upload-input">
+          <span>📁 Seleccionar imagen de firma (PNG / JPG)</span>
+          <input type="file" id="upload-input" accept="image/png,image/jpeg,image/webp" />
+        </label>
+        <div id="upload-preview-wrap" class="upload-preview hidden">
+          <img id="upload-preview" alt="Vista previa de firma" />
+        </div>
+      </div>
+
+      <div id="modal-error" class="alert-error hidden"></div>
+
+      <div class="sign-modal-footer">
+        <button type="button" id="clear-btn" class="btn-secondary">🧹 Limpiar</button>
+        <div class="modal-footer-right">
+          <button type="button" id="cancel-modal-btn" class="btn-secondary">Cancelar</button>
+          <button type="button" id="confirm-sign-btn" class="btn-confirm">Listo, usar firma</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
 
 const bpmExcel = require('@/lib/bpm-excel');
 
@@ -15,6 +15,9 @@ export async function GET(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'calidad-bpm', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para exportar la Matriz BPM' }, { status: 403 });
+    }
 
     // Obtener TODAS las calificaciones
     const allCalificaciones = db.prepare(`
