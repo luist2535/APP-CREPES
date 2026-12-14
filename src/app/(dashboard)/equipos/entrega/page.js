@@ -608,12 +608,34 @@ export default function EntregaEquipoPage() {
   };
 
   const handleCopyRemoteUrl = async (url) => {
-    try {
-      await navigator.clipboard.writeText(url);
+    let copied = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {}
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, url.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {}
+    }
+    if (copied) {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      setSuccess(`Copia este enlace: ${url}`);
+    } else {
+      window.prompt('Copia este enlace (Ctrl+C):', url);
     }
   };
 
