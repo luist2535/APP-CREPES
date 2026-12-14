@@ -34,7 +34,7 @@ body.modal-open {
 .container {
   max-width: 820px;
   margin: 0 auto;
-  padding: 16px 14px 44px;
+  padding: 16px 14px 88px;
 }
 
 .header {
@@ -309,17 +309,18 @@ th {
 
 @media (max-width: 600px) {
   .sign-modal {
-    padding: 8px;
-    align-items: flex-end;
+    padding: 12px 10px 76px;
+    align-items: center;
   }
   .sign-modal-card {
-    border-radius: 18px 18px 12px 12px;
+    border-radius: 16px;
     padding: 14px;
+    max-height: calc(100dvh - 96px);
   }
   .canvas-wrap {
-    height: 44dvh;
-    min-height: 220px;
-    max-height: 320px;
+    height: 36dvh;
+    min-height: 190px;
+    max-height: 270px;
   }
 }
 
