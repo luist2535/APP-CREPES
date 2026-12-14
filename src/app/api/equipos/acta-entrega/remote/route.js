@@ -182,6 +182,12 @@ export async function GET(request) {
         cache: 'no-store',
       });
 
+      if (relayRes.status === 401) {
+        return NextResponse.json(
+          { error: 'REMOTE_SIGN_SECRET en .env no coincide con el configurado en Netlify.' },
+          { status: 502 }
+        );
+      }
       if (relayRes.status === 404) {
         lastStatus = 'not_found';
         continue;

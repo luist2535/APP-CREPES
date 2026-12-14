@@ -401,8 +401,56 @@ export default function EntregaEquipoPage() {
   const remoteInputRef = useRef(null);
   const remoteModalRef = useRef(null);
 
-  // ---- Load actas on mount ----
-  useEffect(() => { loadActas(); }, []);
+  // ---- Load actas on mount & auto-sync pending remote signatures ----
+  useEffect(() => {
+    loadActas();
+    fetch('/api/equipos/acta-entrega/remote?syncAll=1')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.syncedCount > 0) {
+          setSuccess(`¡Se recibió la firma remota de ${data.syncedCount} acta(s)!`);
+          loadActas();
+          setTimeout(() => setSuccess(''), 5000);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Auto-poll every 10s while there are pending remote links or waiting in sign view
+  useEffect(() => {
+    const hasPendingRemote = actas.some(a => a.estado === 'pendiente' && a.remote_status === 'pendiente' && !a.has_firma_recibe);
+    const waitingInSign = view === 'sign' && selectedActa?.remote_status === 'pendiente' && !firmaRecibe;
+    if (!hasPendingRemote && !waitingInSign) return;
+
+    const timer = setInterval(async () => {
+      try {
+        if (waitingInSign && selectedActa?.id) {
+          const res = await fetch(`/api/equipos/acta-entrega/remote?id=${selectedActa.id}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.synced && data.firmaRecibe) {
+              setFirmaRecibe(data.firmaRecibe);
+              setSelectedActa(prev => prev ? { ...prev, remote_status: 'firmada', firma_recibe: data.firmaRecibe } : prev);
+              setSuccess('¡Firma remota recibida automáticamente!');
+              setTimeout(() => setSuccess(''), 5000);
+            }
+          }
+        } else if (hasPendingRemote) {
+          const res = await fetch('/api/equipos/acta-entrega/remote?syncAll=1');
+          if (res.ok) {
+            const data = await res.json();
+            if (data.syncedCount > 0) {
+              setSuccess(`¡Se recibió la firma remota de ${data.syncedCount} acta(s)!`);
+              loadActas();
+              setTimeout(() => setSuccess(''), 5000);
+            }
+          }
+        }
+      } catch {}
+    }, 10000);
+
+    return () => clearInterval(timer);
+  }, [actas, view, selectedActa, firmaRecibe]);
 
   const loadActas = async () => {
     setListLoading(true);
