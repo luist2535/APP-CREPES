@@ -10,8 +10,8 @@
   <main class="container">
     <header class="header">
       <div class="badge">Acta de Entrega de Equipos</div>
-      <h1>Firma Remota de Recepción</h1>
-      <p class="subtitle">Revisa los equipos asignados y registra tu firma para confirmar la entrega.</p>
+      <h1 id="page-title">Firma Remota de Recepción</h1>
+      <p id="page-subtitle" class="subtitle">Revisa los equipos asignados y registra tu firma para confirmar la entrega.</p>
     </header>
 
     <section id="loading-box" class="card center">
@@ -76,8 +76,19 @@
       </div>
 
       <div class="card">
-        <h2>✍️ Firma de Quien Recibe</h2>
+        <h2 id="sign-card-title">✍️ Firma de Quien Recibe</h2>
         <p class="muted small">Toca el botón para abrir el recuadro de firma sin que la pantalla se mueva.</p>
+
+        <div id="entrega-fields" class="entrega-fields hidden">
+          <div class="field-group">
+            <label for="entrega-nombre">Nombre completo de quien entrega *</label>
+            <input type="text" id="entrega-nombre" placeholder="Ej. Luis Ahumada" />
+          </div>
+          <div class="field-group">
+            <label for="entrega-cedula">Cédula de quien entrega *</label>
+            <input type="text" id="entrega-cedula" placeholder="Número de cédula" inputmode="numeric" />
+          </div>
+        </div>
 
         <div id="sig-preview-box" class="sig-preview-box hidden">
           <img id="sig-preview-img" alt="Firma capturada" />

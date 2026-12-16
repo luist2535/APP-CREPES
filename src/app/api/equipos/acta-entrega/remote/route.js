@@ -9,6 +9,7 @@ function getRelayConfig() {
 
 // ============================================
 // POST — Generate remote signing link & push acta to Netlify relay
+// Supports role: 'recibe' (default) | 'entrega'
 // ============================================
 export async function POST(request) {
   try {
@@ -34,6 +35,10 @@ export async function POST(request) {
 
     const body = await request.json();
     const actaId = parseInt(body?.id);
+    const role = body?.role === 'entrega' ? 'entrega' : 'recibe';
+    const nombreEntrega = typeof body?.nombreEntrega === 'string' ? body.nombreEntrega.trim() : '';
+    const cedulaEntrega = typeof body?.cedulaEntrega === 'string' ? body.cedulaEntrega.trim() : '';
+
     if (!actaId) {
       return NextResponse.json({ error: 'ID del acta requerido' }, { status: 400 });
     }
@@ -64,10 +69,13 @@ export async function POST(request) {
       },
       body: JSON.stringify({
         token,
+        role,
         actaId: acta.id,
         fecha: acta.fecha,
         quien_recibe: acta.quien_recibe,
         cedula_recibe: acta.cedula_recibe,
+        nombre_entrega: nombreEntrega || acta.nombre_entrega || '',
+        cedula_entrega: cedulaEntrega || acta.cedula_entrega || '',
         cargo: acta.cargo || '',
         area: acta.area || '',
         ciudad: acta.ciudad || '',
@@ -88,27 +96,41 @@ export async function POST(request) {
 
     const remoteUrl = `${portalUrl}/firmar/${token}`;
 
-    db.prepare(`
-      UPDATE actas_entrega
-      SET remote_token = ?,
-          remote_url = ?,
-          remote_status = 'pendiente',
-          remote_sent_at = datetime('now', 'localtime'),
-          remote_expires_at = ?,
-          updated_at = datetime('now', 'localtime')
-      WHERE id = ?
-    `).run(token, remoteUrl, expiresAt, actaId);
+    if (role === 'entrega') {
+      db.prepare(`
+        UPDATE actas_entrega
+        SET remote_entrega_token = ?,
+            remote_entrega_url = ?,
+            remote_entrega_status = 'pendiente',
+            remote_entrega_sent_at = datetime('now', 'localtime'),
+            remote_entrega_expires_at = ?,
+            updated_at = datetime('now', 'localtime')
+        WHERE id = ?
+      `).run(token, remoteUrl, expiresAt, actaId);
+    } else {
+      db.prepare(`
+        UPDATE actas_entrega
+        SET remote_token = ?,
+            remote_url = ?,
+            remote_status = 'pendiente',
+            remote_sent_at = datetime('now', 'localtime'),
+            remote_expires_at = ?,
+            updated_at = datetime('now', 'localtime')
+        WHERE id = ?
+      `).run(token, remoteUrl, expiresAt, actaId);
+    }
 
     logAudit({
       user,
       accion: 'Actualizar',
       modulo: 'Equipos',
-      descripcion: `Generó enlace de firma remota para Acta #${actaId} (Receptor: ${acta.quien_recibe})`,
+      descripcion: `Generó enlace de firma remota (${role === 'entrega' ? 'Quien Entrega' : 'Quien Recibe'}) para Acta #${actaId}`,
       registro_afectado: `ACTA-${actaId}`,
       request,
     });
 
     return NextResponse.json({
+      role,
       remoteUrl,
       token,
       expiresAt,
@@ -147,37 +169,53 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const idParam = searchParams.get('id');
+    const roleFilter = searchParams.get('role'); // optional 'recibe' | 'entrega'
     const syncAll = searchParams.get('syncAll') === '1';
 
-    let pendingActas = [];
+    const jobs = [];
     if (idParam) {
-      const acta = db.prepare('SELECT id, quien_recibe, remote_token, remote_status, firma_recibe FROM actas_entrega WHERE id = ?').get(parseInt(idParam));
+      const acta = db.prepare(`
+        SELECT id, quien_recibe, remote_token, remote_status, firma_recibe,
+               remote_entrega_token, remote_entrega_status, firma_entrega, nombre_entrega, cedula_entrega
+        FROM actas_entrega WHERE id = ?
+      `).get(parseInt(idParam));
       if (!acta) return NextResponse.json({ error: 'Acta no encontrada' }, { status: 404 });
-      if (acta.remote_token && acta.remote_status === 'pendiente') {
-        pendingActas = [acta];
-      } else {
-        return NextResponse.json({
-          status: acta.remote_status || (acta.firma_recibe ? 'firmada' : 'none'),
-          synced: false,
-          hasFirmaRecibe: Boolean(acta.firma_recibe),
-        });
+
+      if ((!roleFilter || roleFilter === 'recibe') && acta.remote_token && acta.remote_status === 'pendiente') {
+        jobs.push({ acta, role: 'recibe', token: acta.remote_token });
+      }
+      if ((!roleFilter || roleFilter === 'entrega') && acta.remote_entrega_token && acta.remote_entrega_status === 'pendiente') {
+        jobs.push({ acta, role: 'entrega', token: acta.remote_entrega_token });
       }
     } else if (syncAll) {
-      pendingActas = db.prepare(`
-        SELECT id, quien_recibe, remote_token, remote_status, firma_recibe
+      const pendingActas = db.prepare(`
+        SELECT id, quien_recibe, remote_token, remote_status, firma_recibe,
+               remote_entrega_token, remote_entrega_status, firma_entrega, nombre_entrega, cedula_entrega
         FROM actas_entrega
-        WHERE remote_status = 'pendiente' AND remote_token IS NOT NULL AND estado = 'pendiente'
+        WHERE estado = 'pendiente'
+          AND ((remote_status = 'pendiente' AND remote_token IS NOT NULL)
+            OR (remote_entrega_status = 'pendiente' AND remote_entrega_token IS NOT NULL))
       `).all();
+
+      for (const acta of pendingActas) {
+        if (acta.remote_status === 'pendiente' && acta.remote_token) {
+          jobs.push({ acta, role: 'recibe', token: acta.remote_token });
+        }
+        if (acta.remote_entrega_status === 'pendiente' && acta.remote_entrega_token) {
+          jobs.push({ acta, role: 'entrega', token: acta.remote_entrega_token });
+        }
+      }
     } else {
       return NextResponse.json({ error: 'Debe especificar id o syncAll=1' }, { status: 400 });
     }
 
     let syncedCount = 0;
+    let syncedRecibe = null;
+    let syncedEntrega = null;
     let lastStatus = 'pendiente';
-    let lastFirma = null;
 
-    for (const acta of pendingActas) {
-      const relayRes = await fetch(`${portalUrl}/api/relay?token=${encodeURIComponent(acta.remote_token)}`, {
+    for (const job of jobs) {
+      const relayRes = await fetch(`${portalUrl}/api/relay?token=${encodeURIComponent(job.token)}`, {
         headers: { 'x-relay-secret': secret },
         cache: 'no-store',
       });
@@ -199,20 +237,38 @@ export async function GET(request) {
       const data = await relayRes.json();
       lastStatus = data.status;
 
-      if (data.status === 'signed' && data.firmaRecibe) {
-        db.prepare(`
-          UPDATE actas_entrega
-          SET firma_recibe = ?,
-              remote_status = 'firmada',
-              updated_at = datetime('now', 'localtime')
-          WHERE id = ?
-        `).run(data.firmaRecibe, acta.id);
+      if (data.status === 'signed') {
+        if (job.role === 'entrega' && data.firmaEntrega) {
+          db.prepare(`
+            UPDATE actas_entrega
+            SET firma_entrega = ?,
+                nombre_entrega = COALESCE(NULLIF(?, ''), nombre_entrega),
+                cedula_entrega = COALESCE(NULLIF(?, ''), cedula_entrega),
+                remote_entrega_status = 'firmada',
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+          `).run(data.firmaEntrega, data.nombreEntrega || '', data.cedulaEntrega || '', job.acta.id);
 
-        syncedCount++;
-        lastFirma = data.firmaRecibe;
+          syncedCount++;
+          syncedEntrega = {
+            firmaEntrega: data.firmaEntrega,
+            nombreEntrega: data.nombreEntrega || '',
+            cedulaEntrega: data.cedulaEntrega || '',
+          };
+        } else if (job.role === 'recibe' && data.firmaRecibe) {
+          db.prepare(`
+            UPDATE actas_entrega
+            SET firma_recibe = ?,
+                remote_status = 'firmada',
+                updated_at = datetime('now', 'localtime')
+            WHERE id = ?
+          `).run(data.firmaRecibe, job.acta.id);
 
-        // Best-effort cleanup in Netlify Blobs
-        fetch(`${portalUrl}/api/relay?token=${encodeURIComponent(acta.remote_token)}`, {
+          syncedCount++;
+          syncedRecibe = data.firmaRecibe;
+        }
+
+        fetch(`${portalUrl}/api/relay?token=${encodeURIComponent(job.token)}`, {
           method: 'DELETE',
           headers: { 'x-relay-secret': secret },
         }).catch(() => {});
@@ -221,17 +277,16 @@ export async function GET(request) {
           user,
           accion: 'Actualizar',
           modulo: 'Equipos',
-          descripcion: `Sincronizó firma remota recibida para Acta #${acta.id} (${acta.quien_recibe})`,
-          registro_afectado: `ACTA-${acta.id}`,
+          descripcion: `Sincronizó firma remota (${job.role === 'entrega' ? 'Quien Entrega' : 'Quien Recibe'}) para Acta #${job.acta.id}`,
+          registro_afectado: `ACTA-${job.acta.id}`,
           request,
         });
       } else if (data.status === 'expired') {
-        db.prepare(`
-          UPDATE actas_entrega
-          SET remote_status = 'expirada',
-              updated_at = datetime('now', 'localtime')
-          WHERE id = ?
-        `).run(acta.id);
+        if (job.role === 'entrega') {
+          db.prepare(`UPDATE actas_entrega SET remote_entrega_status = 'expirada', updated_at = datetime('now', 'localtime') WHERE id = ?`).run(job.acta.id);
+        } else {
+          db.prepare(`UPDATE actas_entrega SET remote_status = 'expirada', updated_at = datetime('now', 'localtime') WHERE id = ?`).run(job.acta.id);
+        }
       }
     }
 
@@ -239,7 +294,8 @@ export async function GET(request) {
       syncedCount,
       synced: syncedCount > 0,
       status: syncedCount > 0 ? 'firmada' : lastStatus,
-      firmaRecibe: lastFirma,
+      firmaRecibe: syncedRecibe,
+      entregaData: syncedEntrega,
     });
   } catch (error) {
     console.error('Acta Entrega Remote GET error:', error);

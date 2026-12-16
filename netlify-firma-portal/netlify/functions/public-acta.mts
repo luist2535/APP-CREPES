@@ -33,12 +33,15 @@ export default async (req: Request, _context: Context) => {
     }
 
     return json({
+      role: entry.role || 'recibe',
       status: entry.status || 'pending',
       signedAt: entry.signedAt || null,
       acta: {
         fecha: entry.fecha,
         quien_recibe: entry.quien_recibe,
         cedula_recibe: entry.cedula_recibe,
+        nombre_entrega: entry.nombre_entrega || '',
+        cedula_entrega: entry.cedula_entrega || '',
         cargo: entry.cargo,
         area: entry.area,
         ciudad: entry.ciudad,
@@ -59,15 +62,7 @@ export default async (req: Request, _context: Context) => {
     }
 
     const token = typeof body.token === 'string' ? body.token.trim() : '';
-    const firmaRecibe = typeof body.firmaRecibe === 'string' ? body.firmaRecibe.trim() : '';
-
     if (!token) return json({ error: 'Token requerido' }, 400);
-    if (!firmaRecibe.startsWith('data:image/png;base64,')) {
-      return json({ error: 'La firma debe ser una imagen PNG válida.' }, 400);
-    }
-    if (firmaRecibe.length > MAX_SIGNATURE_LENGTH) {
-      return json({ error: 'La imagen de la firma es demasiado grande.' }, 400);
-    }
 
     const entry = await store.get(token, { type: 'json' }) as Record<string, unknown> | null;
     if (!entry) {
@@ -82,13 +77,48 @@ export default async (req: Request, _context: Context) => {
       return json({ error: 'Este enlace de firma ha expirado.' }, 410);
     }
 
+    const role = entry.role === 'entrega' ? 'entrega' : 'recibe';
     const signedAt = new Date().toISOString();
-    await store.setJSON(token, {
-      ...entry,
-      status: 'signed',
-      firmaRecibe,
-      signedAt,
-    });
+
+    if (role === 'entrega') {
+      const nombreEntrega = typeof body.nombreEntrega === 'string' ? body.nombreEntrega.trim() : '';
+      const cedulaEntrega = typeof body.cedulaEntrega === 'string' ? body.cedulaEntrega.trim() : '';
+      const firmaEntrega = typeof body.firmaEntrega === 'string' ? body.firmaEntrega.trim() : '';
+
+      if (!nombreEntrega || !cedulaEntrega) {
+        return json({ error: 'Nombre y cédula de quien entrega son obligatorios.' }, 400);
+      }
+      if (!firmaEntrega.startsWith('data:image/png;base64,')) {
+        return json({ error: 'La firma debe ser una imagen PNG válida.' }, 400);
+      }
+      if (firmaEntrega.length > MAX_SIGNATURE_LENGTH) {
+        return json({ error: 'La imagen de la firma es demasiado grande.' }, 400);
+      }
+
+      await store.setJSON(token, {
+        ...entry,
+        status: 'signed',
+        nombreEntrega,
+        cedulaEntrega,
+        firmaEntrega,
+        signedAt,
+      });
+    } else {
+      const firmaRecibe = typeof body.firmaRecibe === 'string' ? body.firmaRecibe.trim() : '';
+      if (!firmaRecibe.startsWith('data:image/png;base64,')) {
+        return json({ error: 'La firma debe ser una imagen PNG válida.' }, 400);
+      }
+      if (firmaRecibe.length > MAX_SIGNATURE_LENGTH) {
+        return json({ error: 'La imagen de la firma es demasiado grande.' }, 400);
+      }
+
+      await store.setJSON(token, {
+        ...entry,
+        status: 'signed',
+        firmaRecibe,
+        signedAt,
+      });
+    }
 
     return json({ ok: true, status: 'signed', signedAt });
   }

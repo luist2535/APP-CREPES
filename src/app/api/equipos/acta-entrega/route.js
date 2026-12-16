@@ -62,9 +62,11 @@ export async function GET(request) {
     const estado = searchParams.get('estado');
     let query = `
       SELECT a.id, a.fecha, a.quien_recibe, a.cedula_recibe, a.cargo, a.area, a.ciudad,
-             a.tipo_ubicacion, a.estado, a.observaciones, a.nombre_entrega,
+             a.tipo_ubicacion, a.estado, a.observaciones, a.nombre_entrega, a.cedula_entrega,
              a.remote_status, a.remote_url, a.remote_expires_at,
              CASE WHEN a.firma_recibe IS NOT NULL AND a.firma_recibe != '' THEN 1 ELSE 0 END as has_firma_recibe,
+             a.remote_entrega_status, a.remote_entrega_url, a.remote_entrega_expires_at,
+             CASE WHEN a.firma_entrega IS NOT NULL AND a.firma_entrega != '' THEN 1 ELSE 0 END as has_firma_entrega,
              a.created_at, a.updated_at, a.fecha_firma,
              u1.nombre as creador_nombre,
              u2.nombre as firmador_nombre

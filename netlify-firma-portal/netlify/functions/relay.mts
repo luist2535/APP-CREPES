@@ -39,12 +39,16 @@ export default async (req: Request, _context: Context) => {
       return json({ error: 'Token inválido' }, 400);
     }
 
+    const role = body.role === 'entrega' ? 'entrega' : 'recibe';
     const record = {
       token,
+      role,
       actaId: body.actaId ?? null,
       fecha: body.fecha || '',
       quien_recibe: body.quien_recibe || '',
       cedula_recibe: body.cedula_recibe || '',
+      nombre_entrega: body.nombre_entrega || '',
+      cedula_entrega: body.cedula_entrega || '',
       cargo: body.cargo || '',
       area: body.area || '',
       ciudad: body.ciudad || '',
@@ -55,6 +59,9 @@ export default async (req: Request, _context: Context) => {
       createdAt: new Date().toISOString(),
       status: 'pending',
       firmaRecibe: null,
+      firmaEntrega: null,
+      nombreEntrega: body.nombre_entrega || '',
+      cedulaEntrega: body.cedula_entrega || '',
       signedAt: null,
     };
 
@@ -75,8 +82,12 @@ export default async (req: Request, _context: Context) => {
 
     const isExpired = entry.expiresAt && new Date(String(entry.expiresAt)).getTime() < Date.now();
     return json({
+      role: entry.role || 'recibe',
       status: entry.status === 'signed' ? 'signed' : isExpired ? 'expired' : 'pending',
       firmaRecibe: entry.firmaRecibe || null,
+      firmaEntrega: entry.firmaEntrega || null,
+      nombreEntrega: entry.nombreEntrega || '',
+      cedulaEntrega: entry.cedulaEntrega || '',
       signedAt: entry.signedAt || null,
       expiresAt: entry.expiresAt || null,
     });

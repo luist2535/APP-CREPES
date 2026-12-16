@@ -135,6 +135,43 @@ th {
 
 .legal-card p { margin: 0; }
 
+.entrega-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 560px) {
+  .entrega-fields { grid-template-columns: 1fr; }
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-group label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+
+.field-group input {
+  padding: 10px 12px;
+  border: 1px solid #cbbba8;
+  border-radius: 10px;
+  font-size: 0.94rem;
+  background: #fff;
+  color: var(--text);
+}
+
+.field-group input:focus {
+  outline: 2px solid var(--primary);
+  border-color: var(--primary);
+}
+
 /* Botón para abrir la ventana de firma */
 .btn-open-sign {
   width: 100%;

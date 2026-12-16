@@ -418,19 +418,33 @@ export default function EntregaEquipoPage() {
 
   // Auto-poll every 10s while there are pending remote links or waiting in sign view
   useEffect(() => {
-    const hasPendingRemote = actas.some(a => a.estado === 'pendiente' && a.remote_status === 'pendiente' && !a.has_firma_recibe);
-    const waitingInSign = view === 'sign' && selectedActa?.remote_status === 'pendiente' && !firmaRecibe;
-    if (!hasPendingRemote && !waitingInSign) return;
+    const hasPendingRemote = actas.some(a =>
+      a.estado === 'pendiente' && (
+        (a.remote_status === 'pendiente' && !a.has_firma_recibe) ||
+        (a.remote_entrega_status === 'pendiente' && !a.has_firma_entrega)
+      )
+    );
+    const waitingRecibe = view === 'sign' && selectedActa?.remote_status === 'pendiente' && !firmaRecibe;
+    const waitingEntrega = view === 'sign' && selectedActa?.remote_entrega_status === 'pendiente' && !firmaEntrega;
+    if (!hasPendingRemote && !waitingRecibe && !waitingEntrega) return;
 
     const timer = setInterval(async () => {
       try {
-        if (waitingInSign && selectedActa?.id) {
+        if ((waitingRecibe || waitingEntrega) && selectedActa?.id) {
           const res = await fetch(`/api/equipos/acta-entrega/remote?id=${selectedActa.id}`);
           if (res.ok) {
             const data = await res.json();
-            if (data.synced && data.firmaRecibe) {
-              setFirmaRecibe(data.firmaRecibe);
-              setSelectedActa(prev => prev ? { ...prev, remote_status: 'firmada', firma_recibe: data.firmaRecibe } : prev);
+            if (data.synced) {
+              if (data.firmaRecibe) {
+                setFirmaRecibe(data.firmaRecibe);
+                setSelectedActa(prev => prev ? { ...prev, remote_status: 'firmada', firma_recibe: data.firmaRecibe } : prev);
+              }
+              if (data.entregaData?.firmaEntrega) {
+                setFirmaEntrega(data.entregaData.firmaEntrega);
+                if (data.entregaData.nombreEntrega) setEntregaNombre(data.entregaData.nombreEntrega);
+                if (data.entregaData.cedulaEntrega) setEntregaCedula(data.entregaData.cedulaEntrega);
+                setSelectedActa(prev => prev ? { ...prev, remote_entrega_status: 'firmada', firma_entrega: data.entregaData.firmaEntrega } : prev);
+              }
               setSuccess('¡Firma remota recibida automáticamente!');
               setTimeout(() => setSuccess(''), 5000);
             }
@@ -450,7 +464,7 @@ export default function EntregaEquipoPage() {
     }, 10000);
 
     return () => clearInterval(timer);
-  }, [actas, view, selectedActa, firmaRecibe]);
+  }, [actas, view, selectedActa, firmaRecibe, firmaEntrega]);
 
   const loadActas = async () => {
     setListLoading(true);
@@ -569,15 +583,29 @@ export default function EntregaEquipoPage() {
 
       let actaLoaded = data.acta;
       let initialFirmaRecibe = actaLoaded.firma_recibe || null;
+      let initialFirmaEntrega = actaLoaded.firma_entrega || null;
+      let initialNombreEntrega = actaLoaded.nombre_entrega || '';
+      let initialCedulaEntrega = actaLoaded.cedula_entrega || '';
 
-      if (!initialFirmaRecibe && actaLoaded.remote_status === 'pendiente') {
+      const needsRecibeSync = !initialFirmaRecibe && actaLoaded.remote_status === 'pendiente';
+      const needsEntregaSync = !initialFirmaEntrega && actaLoaded.remote_entrega_status === 'pendiente';
+
+      if (needsRecibeSync || needsEntregaSync) {
         try {
           const syncRes = await fetch(`/api/equipos/acta-entrega/remote?id=${actaId}`);
           if (syncRes.ok) {
             const syncData = await syncRes.json();
-            if (syncData.synced && syncData.firmaRecibe) {
-              initialFirmaRecibe = syncData.firmaRecibe;
-              actaLoaded = { ...actaLoaded, remote_status: 'firmada', firma_recibe: syncData.firmaRecibe };
+            if (syncData.synced) {
+              if (syncData.firmaRecibe) {
+                initialFirmaRecibe = syncData.firmaRecibe;
+                actaLoaded = { ...actaLoaded, remote_status: 'firmada', firma_recibe: syncData.firmaRecibe };
+              }
+              if (syncData.entregaData?.firmaEntrega) {
+                initialFirmaEntrega = syncData.entregaData.firmaEntrega;
+                initialNombreEntrega = syncData.entregaData.nombreEntrega || initialNombreEntrega;
+                initialCedulaEntrega = syncData.entregaData.cedulaEntrega || initialCedulaEntrega;
+                actaLoaded = { ...actaLoaded, remote_entrega_status: 'firmada', firma_entrega: initialFirmaEntrega };
+              }
               setSuccess('¡Firma remota recibida automáticamente!');
               setTimeout(() => setSuccess(''), 4000);
             }
@@ -586,7 +614,9 @@ export default function EntregaEquipoPage() {
       }
 
       setSelectedActa(actaLoaded);
-      setFirmaEntrega(null);
+      if (initialNombreEntrega) setEntregaNombre(initialNombreEntrega);
+      setEntregaCedula(initialCedulaEntrega);
+      setFirmaEntrega(initialFirmaEntrega);
       setFirmaRecibe(initialFirmaRecibe);
       setView('sign');
     } catch (err) {
@@ -597,24 +627,34 @@ export default function EntregaEquipoPage() {
   };
 
   // ---- Remote Signature Link & Sync ----
-  const handleGenerateRemoteLink = async (acta) => {
+  const handleGenerateRemoteLink = async (acta, role = 'recibe') => {
     setRemoteLoading(true);
     setError('');
     setCopiedLink(false);
+    setCopyFallbackMsg(false);
     try {
+      const payload = { id: acta.id, role };
+      if (role === 'entrega' && view === 'sign') {
+        payload.nombreEntrega = entregaNombre;
+        payload.cedulaEntrega = entregaCedula;
+      }
       const res = await fetch('/api/equipos/acta-entrega/remote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: acta.id }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo generar el enlace remoto');
       setRemoteModal({
         actaId: acta.id,
-        receptor: acta.quien_recibe,
+        role,
+        receptor: role === 'entrega' ? (entregaNombre || acta.nombre_entrega || 'Quien Entrega') : acta.quien_recibe,
         url: data.remoteUrl,
         expiresAt: data.expiresAt,
       });
+      if (view === 'sign' && selectedActa?.id === acta.id) {
+        setSelectedActa(prev => prev ? (role === 'entrega' ? { ...prev, remote_entrega_status: 'pendiente' } : { ...prev, remote_status: 'pendiente' }) : prev);
+      }
       loadActas();
     } catch (err) {
       setError(err.message);
@@ -623,21 +663,29 @@ export default function EntregaEquipoPage() {
     }
   };
 
-  const handleSyncRemote = async (actaId = null) => {
+  const handleSyncRemote = async (actaId = null, roleFilter = null) => {
     setSyncingRemote(true);
     setError('');
     try {
       const url = actaId
-        ? `/api/equipos/acta-entrega/remote?id=${actaId}`
+        ? `/api/equipos/acta-entrega/remote?id=${actaId}${roleFilter ? `&role=${roleFilter}` : ''}`
         : '/api/equipos/acta-entrega/remote?syncAll=1';
       const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al sincronizar firmas');
 
-      if (actaId && data.synced && data.firmaRecibe) {
-        setFirmaRecibe(data.firmaRecibe);
-        setSelectedActa(prev => prev ? { ...prev, remote_status: 'firmada', firma_recibe: data.firmaRecibe } : prev);
-        setSuccess('¡Firma remota recibida! Ya puedes completar la firma de quien entrega.');
+      if (actaId && data.synced) {
+        if (data.firmaRecibe) {
+          setFirmaRecibe(data.firmaRecibe);
+          setSelectedActa(prev => prev ? { ...prev, remote_status: 'firmada', firma_recibe: data.firmaRecibe } : prev);
+        }
+        if (data.entregaData?.firmaEntrega) {
+          setFirmaEntrega(data.entregaData.firmaEntrega);
+          if (data.entregaData.nombreEntrega) setEntregaNombre(data.entregaData.nombreEntrega);
+          if (data.entregaData.cedulaEntrega) setEntregaCedula(data.entregaData.cedulaEntrega);
+          setSelectedActa(prev => prev ? { ...prev, remote_entrega_status: 'firmada', firma_entrega: data.entregaData.firmaEntrega } : prev);
+        }
+        setSuccess('¡Firma remota recibida!');
         setTimeout(() => setSuccess(''), 4500);
       } else if (!actaId) {
         if (data.syncedCount > 0) {
@@ -874,8 +922,14 @@ export default function EntregaEquipoPage() {
                           <span className="ent-badge-estado" style={{ color: est.color, borderColor: est.color, background: est.bg }}>
                             {est.icon} {est.text}
                           </span>
+                          {acta.estado === 'pendiente' && acta.remote_entrega_status === 'pendiente' && !acta.has_firma_entrega && (
+                            <span className="ent-badge-remote pending">🔗 Link entrega</span>
+                          )}
+                          {acta.estado === 'pendiente' && (acta.has_firma_entrega === 1 || acta.remote_entrega_status === 'firmada') && (
+                            <span className="ent-badge-remote ready">✅ Firma entrega lista</span>
+                          )}
                           {acta.estado === 'pendiente' && acta.remote_status === 'pendiente' && !acta.has_firma_recibe && (
-                            <span className="ent-badge-remote pending">🔗 Link enviado</span>
+                            <span className="ent-badge-remote pending">🔗 Link receptor</span>
                           )}
                           {acta.estado === 'pendiente' && (acta.has_firma_recibe === 1 || acta.remote_status === 'firmada') && (
                             <span className="ent-badge-remote ready">✅ Firma receptor lista</span>
@@ -886,13 +940,23 @@ export default function EntregaEquipoPage() {
                             <>
                               <button
                                 className="ent-btn-action remote-card"
-                                onClick={() => acta.remote_status === 'pendiente' && acta.remote_url
-                                  ? setRemoteModal({ actaId: acta.id, receptor: acta.quien_recibe, url: acta.remote_url, expiresAt: acta.remote_expires_at })
-                                  : handleGenerateRemoteLink(acta)}
+                                onClick={() => acta.remote_entrega_status === 'pendiente' && acta.remote_entrega_url
+                                  ? setRemoteModal({ actaId: acta.id, role: 'entrega', receptor: acta.nombre_entrega || 'Quien Entrega', url: acta.remote_entrega_url, expiresAt: acta.remote_entrega_expires_at })
+                                  : handleGenerateRemoteLink(acta, 'entrega')}
                                 disabled={remoteLoading}
-                                title="Generar o ver enlace de firma remota"
+                                title="Enlace remoto para Quien Entrega"
                               >
-                                {acta.remote_status === 'pendiente' && acta.remote_url ? '🔗 Ver link' : '🔗 Firma remota'}
+                                {acta.remote_entrega_status === 'pendiente' && acta.remote_entrega_url ? '🔗 Ver link Entrega' : '🔗 Link Entrega'}
+                              </button>
+                              <button
+                                className="ent-btn-action remote-card"
+                                onClick={() => acta.remote_status === 'pendiente' && acta.remote_url
+                                  ? setRemoteModal({ actaId: acta.id, role: 'recibe', receptor: acta.quien_recibe, url: acta.remote_url, expiresAt: acta.remote_expires_at })
+                                  : handleGenerateRemoteLink(acta, 'recibe')}
+                                disabled={remoteLoading}
+                                title="Enlace remoto para Quien Recibe"
+                              >
+                                {acta.remote_status === 'pendiente' && acta.remote_url ? '🔗 Ver link Recibe' : '🔗 Link Recibe'}
                               </button>
                               <button className="ent-btn-action sign-card" onClick={() => openSignView(acta.id)} title="Firmar">
                                 ✍️ Firmar
@@ -1178,6 +1242,26 @@ export default function EntregaEquipoPage() {
                       <input className="ent-input" value={entregaCedula} onChange={e => setEntregaCedula(e.target.value)} placeholder="Número de cédula" />
                     </div>
                     <SignaturePad label="Firma" onSignatureChange={setFirmaEntrega} signatureData={firmaEntrega} />
+                    <div className="ent-remote-inline-actions">
+                      <button
+                        type="button"
+                        className="ent-btn-action remote-card"
+                        onClick={() => handleGenerateRemoteLink(selectedActa, 'entrega')}
+                        disabled={remoteLoading}
+                      >
+                        🔗 {selectedActa.remote_entrega_status === 'pendiente' ? 'Reenviar / Nuevo link' : 'Enviar link remoto'}
+                      </button>
+                      {selectedActa.remote_entrega_status === 'pendiente' && (
+                        <button
+                          type="button"
+                          className="ent-btn-action remote-sync"
+                          onClick={() => handleSyncRemote(selectedActa.id, 'entrega')}
+                          disabled={syncingRemote}
+                        >
+                          {syncingRemote ? '⏳...' : '🔄 Verificar firma'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="ent-sign-col">
                     <h4>Quien Recibe</h4>
@@ -1194,7 +1278,7 @@ export default function EntregaEquipoPage() {
                       <button
                         type="button"
                         className="ent-btn-action remote-card"
-                        onClick={() => handleGenerateRemoteLink(selectedActa)}
+                        onClick={() => handleGenerateRemoteLink(selectedActa, 'recibe')}
                         disabled={remoteLoading}
                       >
                         🔗 {selectedActa.remote_status === 'pendiente' ? 'Reenviar / Nuevo link' : 'Enviar link remoto'}
@@ -1203,7 +1287,7 @@ export default function EntregaEquipoPage() {
                         <button
                           type="button"
                           className="ent-btn-action remote-sync"
-                          onClick={() => handleSyncRemote(selectedActa.id)}
+                          onClick={() => handleSyncRemote(selectedActa.id, 'recibe')}
                           disabled={syncingRemote}
                         >
                           {syncingRemote ? '⏳...' : '🔄 Verificar firma'}
@@ -1225,11 +1309,13 @@ export default function EntregaEquipoPage() {
           <div className="ent-remote-overlay" onClick={() => setRemoteModal(null)}>
             <div ref={remoteModalRef} className="ent-remote-modal" onClick={(e) => e.stopPropagation()}>
               <div className="ent-remote-modal-head">
-                <h3>🔗 Enlace de Firma Remota</h3>
+                <h3>🔗 Enlace de Firma Remota ({remoteModal.role === 'entrega' ? 'Quien Entrega' : 'Quien Recibe'})</h3>
                 <button type="button" className="ent-remote-close" onClick={() => setRemoteModal(null)}>✕</button>
               </div>
               <p className="ent-remote-desc">
-                Envía este enlace a <strong>{remoteModal.receptor}</strong>. Solo verá esta acta para revisarla y firmarla desde cualquier lugar.
+                {remoteModal.role === 'entrega'
+                  ? <>Envía este enlace a <strong>quien entrega</strong> el equipo ({remoteModal.receptor}). Podrá ingresar su nombre, cédula y firma desde cualquier lugar.</>
+                  : <>Envía este enlace a <strong>{remoteModal.receptor}</strong>. Solo verá esta acta para revisarla y firmarla desde cualquier lugar.</>}
               </p>
               <div className="ent-remote-url-box">
                 <input ref={remoteInputRef} type="text" readOnly value={remoteModal.url} onClick={(e) => e.target.select()} />

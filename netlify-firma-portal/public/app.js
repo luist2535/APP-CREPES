@@ -6,6 +6,12 @@
   const signedBox = document.getElementById('signed-box');
   const signedAtEl = document.getElementById('signed-at');
   const actaBox = document.getElementById('acta-box');
+  const pageTitle = document.getElementById('page-title');
+  const pageSubtitle = document.getElementById('page-subtitle');
+  const signCardTitle = document.getElementById('sign-card-title');
+  const entregaFields = document.getElementById('entrega-fields');
+  const entregaNombreInput = document.getElementById('entrega-nombre');
+  const entregaCedulaInput = document.getElementById('entrega-cedula');
 
   const receptorInfo = document.getElementById('receptor-info');
   const equiposCount = document.getElementById('equipos-count');
@@ -35,6 +41,7 @@
   const uploadPreview = document.getElementById('upload-preview');
 
   let mode = 'draw';
+  let role = 'recibe';
   let hasDrawn = false;
   let uploadedDataUrl = '';
   let confirmedSignature = '';
@@ -76,7 +83,21 @@
     return div.innerHTML;
   }
 
-  function renderActa(acta) {
+  function renderActa(acta, currentRole) {
+    role = currentRole === 'entrega' ? 'entrega' : 'recibe';
+    if (role === 'entrega') {
+      pageTitle.textContent = 'Firma Remota — Quien Entrega';
+      pageSubtitle.textContent = 'Verifica el acta, ingresa tus datos y registra tu firma como responsable de la entrega.';
+      signCardTitle.textContent = '✍️ Firma de Quien Entrega';
+      entregaFields.classList.remove('hidden');
+      if (acta.nombre_entrega) entregaNombreInput.value = acta.nombre_entrega;
+      if (acta.cedula_entrega) entregaCedulaInput.value = acta.cedula_entrega;
+    } else {
+      pageTitle.textContent = 'Firma Remota de Recepción';
+      pageSubtitle.textContent = 'Revisa los equipos asignados y registra tu firma para confirmar la entrega.';
+      signCardTitle.textContent = '✍️ Firma de Quien Recibe';
+      entregaFields.classList.add('hidden');
+    }
     const fields = [
       ['Fecha', acta.fecha || '—'],
       ['Nombre', acta.quien_recibe || '—'],
@@ -330,6 +351,18 @@
       return;
     }
 
+    let payload = { token, firmaRecibe: confirmedSignature };
+    if (role === 'entrega') {
+      const nombreEntrega = (entregaNombreInput.value || '').trim();
+      const cedulaEntrega = (entregaCedulaInput.value || '').trim();
+      if (!nombreEntrega || !cedulaEntrega) {
+        submitError.textContent = 'Por favor ingresa tu nombre completo y cédula antes de enviar.';
+        submitError.classList.remove('hidden');
+        return;
+      }
+      payload = { token, nombreEntrega, cedulaEntrega, firmaEntrega: confirmedSignature };
+    }
+
     submitBtn.disabled = true;
     submitBtn.textContent = 'Enviando firma...';
 
@@ -337,7 +370,7 @@
       const res = await fetch('/api/public-acta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, firmaRecibe: confirmedSignature }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo guardar la firma');
@@ -367,7 +400,7 @@
         showSigned(data.signedAt);
         return;
       }
-      renderActa(data.acta);
+      renderActa(data.acta, data.role);
     } catch {
       showError('Error de conexión', 'No pudimos comunicarnos con el servidor. Intenta de nuevo.');
     }

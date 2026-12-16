@@ -209,6 +209,11 @@ function getDb() {
       'remote_status TEXT',
       'remote_sent_at TEXT',
       'remote_expires_at TEXT',
+      'remote_entrega_token TEXT',
+      'remote_entrega_url TEXT',
+      'remote_entrega_status TEXT',
+      'remote_entrega_sent_at TEXT',
+      'remote_entrega_expires_at TEXT',
     ]) {
       try { db.exec(`ALTER TABLE actas_entrega ADD COLUMN ${colDef}`); } catch (e) {}
     }
