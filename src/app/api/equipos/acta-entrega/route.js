@@ -385,34 +385,35 @@ async function generateExcel(acta) {
     }
   }
 
-  // Combinar celdas para el texto
-  try { ws.mergeCells('C41:E41'); } catch(e){}
-  try { ws.mergeCells('C42:E42'); } catch(e){}
-  try { ws.mergeCells('C43:E43'); } catch(e){}
-  try { ws.mergeCells('H41:J41'); } catch(e){}
-  try { ws.mergeCells('H42:J42'); } catch(e){}
-  try { ws.mergeCells('H43:J43'); } catch(e){}
+  // Combinar celdas para el texto (usar desde col B para dar más ancho a nombres largos)
+  try { ws.mergeCells('B41:E41'); } catch(e){}
+  try { ws.mergeCells('B42:E42'); } catch(e){}
+  try { ws.mergeCells('B43:E43'); } catch(e){}
+  try { ws.mergeCells('H41:K41'); } catch(e){}
+  try { ws.mergeCells('H42:K42'); } catch(e){}
+  try { ws.mergeCells('H43:K43'); } catch(e){}
 
   // Textos y valores
-  ws.getCell('C41').value = 'FIRMA QUIEN ENTREGA:';
-  ws.getCell('C42').value = 'NOMBRE QUIEN ENTREGA: ' + (acta.nombre_entrega || '');
-  ws.getCell('C43').value = 'NÚMERO DE CEDULA: ' + (acta.cedula_entrega || '');
+  ws.getCell('B41').value = 'FIRMA QUIEN ENTREGA:';
+  ws.getCell('B42').value = 'NOMBRE QUIEN ENTREGA: ' + (acta.nombre_entrega || '');
+  ws.getCell('B43').value = 'NÚMERO DE CEDULA: ' + (acta.cedula_entrega || '');
 
   ws.getCell('H41').value = 'FIRMA QUIEN RECIBE:';
   ws.getCell('H42').value = 'NOMBRE QUIEN RECIBE: ' + (acta.quien_recibe || '');
   ws.getCell('H43').value = 'NÚMERO DE CEDULA: ' + (acta.cedula_recibe || '');
 
-  // Aplicar estilos a las celdas combinadas
+  // Aplicar estilos a las celdas combinadas (wrapText para que nunca se corte el nombre)
+  ws.getRow(42).height = 24;
   [41, 42, 43].forEach(r => {
-    ['C', 'H'].forEach(col => {
+    ['B', 'H'].forEach(col => {
       const cell = ws.getCell(`${col}${r}`);
-      cell.font = { name: 'Arial', size: 10, bold: r === 41 };
-      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false };
+      cell.font = { name: 'Arial', size: r === 42 ? 9 : 10, bold: r === 41 };
+      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: r === 42 };
     });
   });
 
   // Insert signature IMAGES
-  // Quien Entrega: Centrada en el espacio en blanco a la derecha de C41:E43 (Cols F-G, índice ~5.35)
+  // Quien Entrega: Centrada en el espacio en blanco a la derecha de B41:E43 (Cols F-G, índice ~5.45)
   if (acta.firma_entrega) {
     try {
       const base64Data = acta.firma_entrega.replace(/^data:image\/\w+;base64,/, '');
@@ -422,15 +423,15 @@ async function generateExcel(acta) {
         extension: 'png',
       });
       ws.addImage(imageId, {
-        tl: { col: 5.35, row: 39.3 },
-        ext: { width: 155, height: 78 }
+        tl: { col: 5.45, row: 39.3 },
+        ext: { width: 145, height: 75 }
       });
     } catch (e) {
       console.error('Error inserting entrega signature:', e);
     }
   }
 
-  // Quien Recibe: Centrada en el espacio en blanco a la derecha de H41:J43 (Cols K+, índice ~10.1)
+  // Quien Recibe: Centrada en el espacio en blanco a la derecha de H41:K43 (Cols L+, índice ~11.2)
   if (acta.firma_recibe) {
     try {
       const base64Data = acta.firma_recibe.replace(/^data:image\/\w+;base64,/, '');
@@ -440,8 +441,8 @@ async function generateExcel(acta) {
         extension: 'png',
       });
       ws.addImage(imageId, {
-        tl: { col: 10.1, row: 39.3 },
-        ext: { width: 165, height: 78 }
+        tl: { col: 11.2, row: 39.3 },
+        ext: { width: 165, height: 75 }
       });
     } catch (e) {
       console.error('Error inserting recibe signature:', e);
