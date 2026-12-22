@@ -769,6 +769,13 @@ export default function OrdenesCompraPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error guardando proveedor');
       showToast('success', data.message || 'Proveedor guardado');
+      if (provModal.applyToForm) {
+        selectSupplierForForm({
+          ...provModal,
+          id: data.id || provModal.id || null,
+          nombre: String(provModal.nombre || '').trim().toUpperCase(),
+        });
+      }
       setProvModal(null);
       fetchProveedores(provPage);
       loadMeta();
@@ -1362,7 +1369,36 @@ export default function OrdenesCompraPage() {
             <div className="oc-card-body">
               <div className="oc-grid-3">
                 <div className="oc-field oc-span-2" ref={provBoxRef} style={{ position: 'relative' }}>
-                  <label>Señores (Buscar Proveedor por Nombre, Alias o NIT) <span className="req">*</span></label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px', gap: '8px' }}>
+                    <label style={{ marginBottom: 0 }}>Señores (Buscar Proveedor por Nombre, Alias o NIT) <span className="req">*</span></label>
+                    <button
+                      type="button"
+                      className="oc-btn-xs excel"
+                      onClick={() => {
+                        setProvDropdownOpen(false);
+                        setProvModal({
+                          nombre: proveedorNombre.trim(),
+                          nit: proveedorNit.trim(),
+                          direccion: proveedorDireccion.trim(),
+                          telefono: proveedorTelefono.trim(),
+                          email: '',
+                          contacto: '',
+                          forma_pago: formaPago || 'Crédito 30 días',
+                          moneda: moneda || 'Pesos',
+                          alias_busqueda: '',
+                          notas: '',
+                          tipo_calculo: tipoCalculo,
+                          aiu_admin_pct: aiuAdminPct,
+                          aiu_imprev_pct: aiuImprevPct,
+                          aiu_utilidad_pct: aiuUtilidadPct,
+                          base_iva_aiu: baseIvaAiu,
+                          applyToForm: true,
+                        });
+                      }}
+                    >
+                      ➕ Crear Proveedor
+                    </button>
+                  </div>
                   <input
                     type="text"
                     placeholder="Escribe ej. Oasis, Taylor, Artica o el NIT para autocompletar..."
@@ -1374,7 +1410,7 @@ export default function OrdenesCompraPage() {
                       setProvDropdownOpen(true);
                     }}
                   />
-                  {provDropdownOpen && matchingSuppliers.length > 0 && (
+                  {provDropdownOpen && (
                     <div className="oc-prov-dropdown">
                       {matchingSuppliers.map((p) => (
                         <button
@@ -1394,6 +1430,34 @@ export default function OrdenesCompraPage() {
                           </div>
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        className="oc-prov-option"
+                        style={{ background: '#F0FDF4', color: '#166534', fontWeight: 700 }}
+                        onClick={() => {
+                          setProvDropdownOpen(false);
+                          setProvModal({
+                            nombre: proveedorNombre.trim(),
+                            nit: proveedorNit.trim(),
+                            direccion: proveedorDireccion.trim(),
+                            telefono: proveedorTelefono.trim(),
+                            email: '',
+                            contacto: '',
+                            forma_pago: formaPago || 'Crédito 30 días',
+                            moneda: moneda || 'Pesos',
+                            alias_busqueda: '',
+                            notas: '',
+                            tipo_calculo: tipoCalculo,
+                            aiu_admin_pct: aiuAdminPct,
+                            aiu_imprev_pct: aiuImprevPct,
+                            aiu_utilidad_pct: aiuUtilidadPct,
+                            base_iva_aiu: baseIvaAiu,
+                            applyToForm: true,
+                          });
+                        }}
+                      >
+                        ➕ Crear nuevo proveedor{proveedorNombre.trim() ? `: "${proveedorNombre.trim().toUpperCase()}"` : '...'}
+                      </button>
                     </div>
                   )}
                 </div>
