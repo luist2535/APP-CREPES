@@ -181,6 +181,7 @@ export default function OrdenesCompraPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState(null);
   const [toast, setToast] = useState(null);
+  const [apiError, setApiError] = useState('');
   const [previewOrden, setPreviewOrden] = useState(null);
   const [zoomImage, setZoomImage] = useState(null);
 
@@ -199,7 +200,11 @@ export default function OrdenesCompraPage() {
   const loadMeta = useCallback(async () => {
     try {
       const res = await fetch('/api/ordenes-compra?action=meta');
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errD = await res.json().catch(() => ({}));
+        setApiError(errD.error || `Error ${res.status} cargando estadísticas de Órdenes de Compra`);
+        return;
+      }
       const m = await res.json();
       setProveedoresCat(m.proveedores || []);
       setAreasList(m.areas || []);
@@ -230,7 +235,12 @@ export default function OrdenesCompraPage() {
       if (fSort) sp.set('sort', fSort);
 
       const res = await fetch(`/api/ordenes-compra?${sp.toString()}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errD = await res.json().catch(() => ({}));
+        setApiError(errD.error || `Error ${res.status} consultando Órdenes de Compra`);
+        return;
+      }
+      setApiError('');
       const data = await res.json();
       setOrdenes(data.ordenes || []);
       setOcTotalFiltered(data.totalFiltered || 0);
@@ -811,6 +821,11 @@ export default function OrdenesCompraPage() {
         <div className={`oc-toast ${toast.type === 'error' ? 'oc-toast-err' : 'oc-toast-ok'}`}>
           {toast.type === 'error' ? '⚠️ ' : '✅ '}
           {toast.text}
+        </div>
+      )}
+      {apiError && (
+        <div style={{ background: '#FEE2E2', border: '1px solid #FCA5A5', color: '#991B1B', padding: '12px 16px', borderRadius: '12px', marginBottom: '14px', fontWeight: 600 }}>
+          ⚠️ {apiError}
         </div>
       )}
 
