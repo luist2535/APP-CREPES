@@ -114,10 +114,14 @@ export default function OrdenesCompraPage() {
   // ========= PANEL DE BÚSQUEDA DE ÓRDENES =========
   const [ordenes, setOrdenes] = useState([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [ordenesInitialized, setOrdenesInitialized] = useState(false);
+  const [ordenesSlowSync, setOrdenesSlowSync] = useState(false);
   const [ocPage, setOcPage] = useState(1);
   const [ocTotalPages, setOcTotalPages] = useState(1);
   const [ocTotalFiltered, setOcTotalFiltered] = useState(0);
   const [ocSumFiltered, setOcSumFiltered] = useState(0);
+  const ordenesAbortRef = useRef(null);
+  const ordenesInitRef = useRef(false);
 
   const [fQuick, setFQuick] = useState('');
   const [fNumero, setFNumero] = useState('');
@@ -135,12 +139,15 @@ export default function OrdenesCompraPage() {
   // ========= DIRECTORIO DE PROVEEDORES =========
   const [provList, setProvList] = useState([]);
   const [provLoading, setProvLoading] = useState(false);
+  const [provInitialized, setProvInitialized] = useState(false);
   const [provQ, setProvQ] = useState('');
   const [provSort, setProvSort] = useState('ordenes');
   const [provPage, setProvPage] = useState(1);
   const [provTotalPages, setProvTotalPages] = useState(1);
   const [provTotal, setProvTotal] = useState(0);
   const [provModal, setProvModal] = useState(null); // null | { id?, nombre, nit, direccion, telefono, email, contacto, forma_pago, moneda, alias_busqueda, notas }
+  const provAbortRef = useRef(null);
+  const provInitRef = useRef(false);
 
   // ========= FORMULARIO NUEVA / EDITAR OC =========
   const [editingId, setEditingId] = useState(null);
@@ -217,8 +224,20 @@ export default function OrdenesCompraPage() {
   }, [editingId]);
 
   const fetchOrdenes = useCallback(async (pageToLoad = 1) => {
-    try {
+    if (ordenesAbortRef.current) {
+      ordenesAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    ordenesAbortRef.current = controller;
+
+    let slowTimer = null;
+    if (!ordenesInitRef.current) {
       setLoadingList(true);
+    } else {
+      slowTimer = setTimeout(() => setOrdenesSlowSync(true), 350);
+    }
+
+    try {
       const sp = new URLSearchParams();
       sp.set('page', String(pageToLoad));
       sp.set('limit', '35');
@@ -234,7 +253,7 @@ export default function OrdenesCompraPage() {
       if (fHasta) sp.set('hasta', fHasta);
       if (fSort) sp.set('sort', fSort);
 
-      const res = await fetch(`/api/ordenes-compra?${sp.toString()}`);
+      const res = await fetch(`/api/ordenes-compra?${sp.toString()}`, { signal: controller.signal });
       if (!res.ok) {
         const errD = await res.json().catch(() => ({}));
         setApiError(errD.error || `Error ${res.status} consultando Órdenes de Compra`);
@@ -242,38 +261,65 @@ export default function OrdenesCompraPage() {
       }
       setApiError('');
       const data = await res.json();
+      if (controller.signal.aborted) return;
       setOrdenes(data.ordenes || []);
       setOcTotalFiltered(data.totalFiltered || 0);
       setOcSumFiltered(data.sumFiltered || 0);
       setOcPage(data.page || 1);
       setOcTotalPages(data.totalPages || 1);
+      if (!ordenesInitRef.current) {
+        ordenesInitRef.current = true;
+        setOrdenesInitialized(true);
+      }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       console.error(e);
     } finally {
-      setLoadingList(false);
+      if (slowTimer) clearTimeout(slowTimer);
+      if (!controller.signal.aborted) {
+        setLoadingList(false);
+        setOrdenesSlowSync(false);
+      }
     }
   }, [fQuick, fNumero, fProveedor, fProveedorId, fItem, fArea, fEstado, fTipoCalculo, fDesde, fHasta, fSort]);
 
   const fetchProveedores = useCallback(async (pageToLoad = 1) => {
-    try {
+    if (provAbortRef.current) {
+      provAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    provAbortRef.current = controller;
+
+    if (!provInitRef.current) {
       setProvLoading(true);
+    }
+
+    try {
       const sp = new URLSearchParams();
       sp.set('page', String(pageToLoad));
       sp.set('limit', '48');
       sp.set('sort', provSort);
       if (provQ.trim()) sp.set('q', provQ.trim());
 
-      const res = await fetch(`/api/ordenes-compra/proveedores?${sp.toString()}`);
+      const res = await fetch(`/api/ordenes-compra/proveedores?${sp.toString()}`, { signal: controller.signal });
       if (!res.ok) return;
       const data = await res.json();
+      if (controller.signal.aborted) return;
       setProvList(data.proveedores || []);
       setProvTotal(data.total || 0);
       setProvPage(data.page || 1);
       setProvTotalPages(data.totalPages || 1);
+      if (!provInitRef.current) {
+        provInitRef.current = true;
+        setProvInitialized(true);
+      }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       console.error(e);
     } finally {
-      setProvLoading(false);
+      if (!controller.signal.aborted) {
+        setProvLoading(false);
+      }
     }
   }, [provQ, provSort]);
 
@@ -285,20 +331,28 @@ export default function OrdenesCompraPage() {
     loadMeta();
   }, [loadMeta]);
 
-  // Debounce búsqueda de órdenes
+  // Carga inicial inmediata y debounce sin parpadeo al escribir en filtros
   useEffect(() => {
+    if (!ordenesInitRef.current) {
+      fetchOrdenes(1);
+      return;
+    }
     const t = setTimeout(() => {
       fetchOrdenes(1);
-    }, 220);
+    }, 240);
     return () => clearTimeout(t);
   }, [fetchOrdenes]);
 
-  // Debounce búsqueda de proveedores cuando está activa esa pestaña
+  // Carga inicial inmediata y debounce sin parpadeo en directorio de proveedores
   useEffect(() => {
     if (activeTab !== 'proveedores') return;
+    if (!provInitRef.current) {
+      fetchProveedores(1);
+      return;
+    }
     const t = setTimeout(() => {
       fetchProveedores(1);
-    }, 200);
+    }, 220);
     return () => clearTimeout(t);
   }, [activeTab, fetchProveedores]);
 
@@ -1042,11 +1096,16 @@ export default function OrdenesCompraPage() {
                     · Suma filtrada: {fmtMoney(ocSumFiltered)}
                   </span>
                 )}
+                {ordenesSlowSync && (
+                  <span style={{ marginLeft: '10px', color: '#9B8B82', fontSize: '0.78rem' }}>
+                    · Actualizando…
+                  </span>
+                )}
               </div>
               <div className="oc-pager">
                 <button
                   type="button"
-                  disabled={ocPage <= 1 || loadingList}
+                  disabled={ocPage <= 1}
                   onClick={() => fetchOrdenes(ocPage - 1)}
                 >
                   ← Anterior
@@ -1054,7 +1113,7 @@ export default function OrdenesCompraPage() {
                 <span>Página <strong>{ocPage}</strong> de <strong>{ocTotalPages}</strong></span>
                 <button
                   type="button"
-                  disabled={ocPage >= ocTotalPages || loadingList}
+                  disabled={ocPage >= ocTotalPages}
                   onClick={() => fetchOrdenes(ocPage + 1)}
                 >
                   Siguiente →
@@ -1062,8 +1121,8 @@ export default function OrdenesCompraPage() {
               </div>
             </div>
 
-            {loadingList ? (
-              <p style={{ textAlign: 'center', padding: '28px' }}>Buscando órdenes de compra...</p>
+            {!ordenesInitialized && loadingList ? (
+              <p style={{ textAlign: 'center', padding: '28px' }}>Cargando órdenes de compra...</p>
             ) : ordenes.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '36px 16px', color: '#6B5B52' }}>
                 <div style={{ fontSize: '2.2rem', marginBottom: '6px' }}>🔎</div>
@@ -1261,7 +1320,7 @@ export default function OrdenesCompraPage() {
           </div>
 
           <div className="oc-card-body">
-            {provLoading ? (
+            {!provInitialized && provLoading ? (
               <p style={{ textAlign: 'center', padding: '26px' }}>Cargando directorio de proveedores...</p>
             ) : provList.length === 0 ? (
               <p style={{ textAlign: 'center', padding: '26px', color: '#6B5B52' }}>No se encontraron proveedores con ese criterio.</p>
