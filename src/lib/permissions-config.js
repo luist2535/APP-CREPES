@@ -86,6 +86,26 @@ const GRANULAR_MODULE_ACTIONS = {
     { key: 'escanear', label: 'Escanear códigos QR' },
     { key: 'editar_hoja_vida', label: 'Editar hoja de vida y especificaciones de equipos' },
     { key: 'eliminar', label: 'Eliminar equipos del catálogo' }
+  ],
+  ordenes_compra: [
+    { key: 'crear', label: 'Crear / emitir nuevas Órdenes de Compra' },
+    { key: 'editar', label: 'Editar Órdenes de Compra existentes' },
+    { key: 'aprobar', label: 'Aprobar / marcar como Hecha y adjuntar firma' },
+    { key: 'exportar_excel', label: 'Descargar formato oficial CP-F-CWB-01 (.xlsx)' },
+    { key: 'gestionar_proveedores', label: 'Crear y editar proveedores en el directorio' },
+    { key: 'eliminar', label: 'Eliminar Órdenes de Compra' }
+  ],
+  calendario: [
+    { key: 'programar_visita', label: 'Programar visitas operativas en Puntos de Venta' },
+    { key: 'reservar_sala', label: 'Reservar Sala de Juntas (Logika)' },
+    { key: 'generar_imagen_sala', label: 'Generar imagen PNG de reserva para WhatsApp' },
+    { key: 'cancelar_eventos', label: 'Cancelar / eliminar eventos y reservas de otros usuarios' }
+  ],
+  actas_entrega: [
+    { key: 'crear', label: 'Crear nuevas Actas de Entrega TEC-F-03' },
+    { key: 'firmar_remoto', label: 'Enviar enlaces de firma remota (Netlify)' },
+    { key: 'exportar_excel', label: 'Descargar Excel oficial de Actas de Entrega' },
+    { key: 'eliminar', label: 'Eliminar Actas de Entrega' }
   ]
 };
 

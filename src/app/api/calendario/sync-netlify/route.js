@@ -13,6 +13,17 @@ export async function GET(request) {
 
     const db = getDb();
     const result = await syncNetlifyReservas(db, user.id);
+    if (result && result.imported > 0) {
+      const { logAudit } = require('@/lib/audit');
+      logAudit({
+        user,
+        accion: 'Sincronizar',
+        modulo: 'Calendario',
+        descripcion: `Sincronizó ${result.imported} reserva(s) externa(s) de Sala de Juntas desde Netlify`,
+        registro_afectado: 'CAL-NETLIFY',
+        request,
+      });
+    }
     return NextResponse.json(result);
   } catch (error) {
     console.error('Error en sync-netlify:', error);

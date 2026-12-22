@@ -54,6 +54,7 @@ const MODULE_COLORS = {
   'Territorial':      { bg: '#ECFDF5', text: '#047857' },
   'Archivos':         { bg: '#F1F5F9', text: '#334155' },
   'Reportes':         { bg: '#F0FDF4', text: '#14532D' },
+  'Órdenes de Compra': { bg: '#FEF3C7', text: '#78350F' },
   'Bitácora':         { bg: '#FAF6F0', text: '#3D2314' },
 };
 const getModuleColor = (mod) => MODULE_COLORS[mod] || { bg: '#F1F5F9', text: '#475569' };
@@ -501,6 +502,8 @@ export default function AuditoriaPage() {
       router.push('/territorial');
     } else if (reg.startsWith('FILE-') || log.modulo === 'Archivos') {
       router.push('/archivos');
+    } else if (reg.startsWith('OC-') || reg.startsWith('PROV-') || log.modulo === 'Órdenes de Compra') {
+      router.push('/ordenes-compra');
     } else if (log.modulo === 'Reportes') {
       router.push('/reportes');
     }
