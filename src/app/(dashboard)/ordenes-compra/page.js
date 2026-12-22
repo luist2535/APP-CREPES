@@ -984,13 +984,6 @@ export default function OrdenesCompraPage() {
           </button>
           <button
             type="button"
-            className={`oc-btn ${activeTab === 'reportes' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
-            onClick={() => changeOcTab('reportes')}
-          >
-            📊 Reportes
-          </button>
-          <button
-            type="button"
             className={`oc-btn ${activeTab === 'form' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
             onClick={() => changeOcTab('form')}
           >
