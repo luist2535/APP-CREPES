@@ -110,6 +110,14 @@ export default function DashboardLayout({ children }) {
     }
   }, [pathname]);
 
+  useEffect(() => {
+    const onUrlSearchSync = (ev) => {
+      setCurrentSearch(ev?.detail?.search ?? (typeof window !== 'undefined' ? window.location.search || '' : ''));
+    };
+    window.addEventListener('crepes-url-search-sync', onUrlSearchSync);
+    return () => window.removeEventListener('crepes-url-search-sync', onUrlSearchSync);
+  }, []);
+
   const handleAvatarFileChange = (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) {
@@ -875,6 +883,19 @@ export default function DashboardLayout({ children }) {
               <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
           )
+        },
+        {
+          name: 'Reporte Órdenes de Compra',
+          path: '/ordenes-compra?tab=reportes',
+          accessPath: '/ordenes-compra',
+          icon: (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 3v18h18" />
+              <path d="M18 17V9" />
+              <path d="M13 17V5" />
+              <path d="M8 17v-3" />
+            </svg>
+          )
         }
       ]
     },
@@ -946,7 +967,11 @@ export default function DashboardLayout({ children }) {
     if (pathname === '/visitas') return 'Modo Visita Inteligente';
     if (pathname === '/solicitudes') return 'Solicitudes de Soporte Técnico';
     if (pathname === '/equipos/entrega') return 'Acta de Entrega de Equipos';
-    if (pathname === '/ordenes-compra') return 'Órdenes de Compra — Administración';
+    if (pathname === '/ordenes-compra') {
+      return currentSearch.includes('tab=reportes')
+        ? 'Reporte de Órdenes de Compra'
+        : 'Órdenes de Compra — Administración';
+    }
     if (pathname === '/equipos') return 'Equipos & Escaneo QR';
     if (pathname === '/bloqueos') return 'Gestión de Bloqueos de Horario';
     if (pathname === '/archivos') return 'Repositorio Central de Archivos';

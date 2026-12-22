@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
+import OrdenesCompraReportes from '@/components/OrdenesCompraReportes';
 
 const UNIDADES = ['UND', 'CAJA', 'PAQ', 'KG', 'LT', 'MT', 'GLB', 'SERV', 'JGO', 'ROLLO', 'BOLSA', 'GAL'];
 const FORMAS_PAGO = [
@@ -95,7 +96,7 @@ function fmtMoney(val, moneda = 'Pesos') {
 export default function OrdenesCompraPage() {
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  // 3 Pestañas: 'buscar' | 'proveedores' | 'form'
+  // 4 Pestañas: 'buscar' | 'proveedores' | 'form' | 'reportes'
   const [activeTab, setActiveTab] = useState('buscar');
 
   // KPIs globales + catálogos
@@ -328,8 +329,35 @@ export default function OrdenesCompraPage() {
       const u = JSON.parse(localStorage.getItem('user') || 'null');
       if (u) setCurrentUser(u);
     } catch {}
+    if (typeof window !== 'undefined') {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t && ['buscar', 'proveedores', 'form', 'reportes'].includes(t)) {
+        setActiveTab(t);
+      }
+    }
     loadMeta();
   }, [loadMeta]);
+
+  // Sincronizar con clic desde el menú lateral (ej. "Reporte Órdenes de Compra" vs "Órdenes de Compra")
+  useEffect(() => {
+    const onSidebarNav = (ev) => {
+      const detail = ev?.detail;
+      if (detail?.base === '/ordenes-compra') {
+        setActiveTab(detail.tab && ['buscar', 'proveedores', 'form', 'reportes'].includes(detail.tab) ? detail.tab : 'buscar');
+      }
+    };
+    window.addEventListener('crepes-sidebar-nav', onSidebarNav);
+    return () => window.removeEventListener('crepes-sidebar-nav', onSidebarNav);
+  }, []);
+
+  const changeOcTab = useCallback((nextTab) => {
+    setActiveTab(nextTab);
+    if (typeof window !== 'undefined') {
+      const nextSearch = nextTab === 'reportes' ? '?tab=reportes' : '';
+      window.history.replaceState(null, '', `/ordenes-compra${nextSearch}`);
+      window.dispatchEvent(new CustomEvent('crepes-url-search-sync', { detail: { search: nextSearch } }));
+    }
+  }, []);
 
   // Carga inicial inmediata y debounce sin parpadeo al escribir en filtros
   useEffect(() => {
@@ -894,21 +922,28 @@ export default function OrdenesCompraPage() {
           <button
             type="button"
             className={`oc-btn ${activeTab === 'buscar' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
-            onClick={() => setActiveTab('buscar')}
+            onClick={() => changeOcTab('buscar')}
           >
             🔎 Buscar Órdenes ({globalKpis.total_ordenes.toLocaleString('es-CO')})
           </button>
           <button
             type="button"
             className={`oc-btn ${activeTab === 'proveedores' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
-            onClick={() => setActiveTab('proveedores')}
+            onClick={() => changeOcTab('proveedores')}
           >
             🏢 Proveedores ({globalKpis.total_proveedores})
           </button>
           <button
             type="button"
+            className={`oc-btn ${activeTab === 'reportes' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
+            onClick={() => changeOcTab('reportes')}
+          >
+            📊 Reportes
+          </button>
+          <button
+            type="button"
             className={`oc-btn ${activeTab === 'form' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
-            onClick={() => setActiveTab('form')}
+            onClick={() => changeOcTab('form')}
           >
             {editingId ? `✏️ Editando ${numeroOc}` : '➕ Nueva Orden'}
           </button>
@@ -923,31 +958,33 @@ export default function OrdenesCompraPage() {
         </div>
       </div>
 
-      {/* KPIs Globales */}
-      <div className="oc-kpi-grid">
-        <div className="oc-kpi-card">
-          <span className="oc-kpi-label">Total Órdenes en Base de Datos</span>
-          <strong className="oc-kpi-val">{globalKpis.total_ordenes.toLocaleString('es-CO')}</strong>
+      {/* KPIs Globales (en la vista de reportes se muestran los 6 KPIs analíticos filtrados) */}
+      {activeTab !== 'reportes' && (
+        <div className="oc-kpi-grid">
+          <div className="oc-kpi-card">
+            <span className="oc-kpi-label">Total Órdenes en Base de Datos</span>
+            <strong className="oc-kpi-val">{globalKpis.total_ordenes.toLocaleString('es-CO')}</strong>
+          </div>
+          <div className="oc-kpi-card">
+            <span className="oc-kpi-label">Órdenes Hechas / Aprobadas</span>
+            <strong className="oc-kpi-val" style={{ color: '#15803D' }}>
+              ✅ {globalKpis.hechas_count.toLocaleString('es-CO')}
+            </strong>
+          </div>
+          <div className="oc-kpi-card">
+            <span className="oc-kpi-label">Proveedores Registrados</span>
+            <strong className="oc-kpi-val" style={{ color: '#B45309' }}>
+              🏢 {globalKpis.total_proveedores.toLocaleString('es-CO')}
+            </strong>
+          </div>
+          <div className="oc-kpi-card">
+            <span className="oc-kpi-label">Compras Acumuladas (COP)</span>
+            <strong className="oc-kpi-val" style={{ color: '#6B3A2A' }}>
+              {fmtMoney(globalKpis.monto_total_pesos)}
+            </strong>
+          </div>
         </div>
-        <div className="oc-kpi-card">
-          <span className="oc-kpi-label">Órdenes Hechas / Aprobadas</span>
-          <strong className="oc-kpi-val" style={{ color: '#15803D' }}>
-            ✅ {globalKpis.hechas_count.toLocaleString('es-CO')}
-          </strong>
-        </div>
-        <div className="oc-kpi-card">
-          <span className="oc-kpi-label">Proveedores Registrados</span>
-          <strong className="oc-kpi-val" style={{ color: '#B45309' }}>
-            🏢 {globalKpis.total_proveedores.toLocaleString('es-CO')}
-          </strong>
-        </div>
-        <div className="oc-kpi-card">
-          <span className="oc-kpi-label">Compras Acumuladas (COP)</span>
-          <strong className="oc-kpi-val" style={{ color: '#6B3A2A' }}>
-            {fmtMoney(globalKpis.monto_total_pesos)}
-          </strong>
-        </div>
-      </div>
+      )}
 
       {/* =====================================================================
           PESTAÑA 1: PANEL DE BÚSQUEDA DE ÓRDENES Y COTIZACIONES
@@ -1401,6 +1438,30 @@ export default function OrdenesCompraPage() {
             )}
           </div>
         </section>
+      )}
+
+      {/* =====================================================================
+          PESTAÑA 2.5: CENTRO DE REPORTES Y ANALÍTICA DE ÓRDENES DE COMPRA
+      ===================================================================== */}
+      {activeTab === 'reportes' && (
+        <OrdenesCompraReportes
+          onOpenPreview={(id) => openPreview(id)}
+          onEditOrden={(id) => loadOrdenIntoForm(id, false)}
+          onQuickStatus={(id, st) => handleQuickStatus(id, st)}
+          onJumpToSearch={({ proveedorId, proveedorNombre, estado, desde, hasta }) => {
+            clearOrderFilters();
+            if (proveedorId) {
+              setFProveedorId(String(proveedorId));
+              setFProveedorBadge(proveedorNombre || '');
+            } else if (proveedorNombre) {
+              setFProveedor(proveedorNombre);
+            }
+            if (estado) setFEstado(estado);
+            if (desde) setFDesde(desde);
+            if (hasta) setFHasta(hasta);
+            changeOcTab('buscar');
+          }}
+        />
       )}
 
       {/* =====================================================================
