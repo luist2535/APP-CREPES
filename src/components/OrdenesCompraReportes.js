@@ -82,6 +82,8 @@ export default function OrdenesCompraReportes({
   // Filtros del reporte
   const [fAnio, setFAnio] = useState('all');
   const [fMes, setFMes] = useState('all');
+  const [fDesde, setFDesde] = useState('');
+  const [fHasta, setFHasta] = useState('');
   const [fEstado, setFEstado] = useState('todas');
   const [fArea, setFArea] = useState('all');
   const [fMoneda, setFMoneda] = useState('todas');
@@ -114,6 +116,8 @@ export default function OrdenesCompraReportes({
       const sp = new URLSearchParams();
       if (fAnio !== 'all') sp.set('anio', fAnio);
       if (fMes !== 'all') sp.set('mes', fMes);
+      if (fDesde) sp.set('desde', fDesde);
+      if (fHasta) sp.set('hasta', fHasta);
       if (fEstado !== 'todas') sp.set('estado', fEstado);
       if (fArea !== 'all') sp.set('area', fArea);
       if (fMoneda !== 'todas') sp.set('moneda', fMoneda);
@@ -140,7 +144,7 @@ export default function OrdenesCompraReportes({
         setSlowSync(false);
       }
     }
-  }, [fAnio, fMes, fEstado, fArea, fMoneda, fTipoCalculo]);
+  }, [fAnio, fMes, fDesde, fHasta, fEstado, fArea, fMoneda, fTipoCalculo]);
 
   useEffect(() => {
     fetchReport();
@@ -152,6 +156,8 @@ export default function OrdenesCompraReportes({
   const hasFilters =
     fAnio !== 'all' ||
     fMes !== 'all' ||
+    Boolean(fDesde) ||
+    Boolean(fHasta) ||
     fEstado !== 'todas' ||
     fArea !== 'all' ||
     fMoneda !== 'todas' ||
@@ -160,10 +166,46 @@ export default function OrdenesCompraReportes({
   const resetFilters = () => {
     setFAnio('all');
     setFMes('all');
+    setFDesde('');
+    setFHasta('');
     setFEstado('todas');
     setFArea('all');
     setFMoneda('todas');
     setFTipoCalculo('todos');
+  };
+
+  const applyQuickRange = (preset) => {
+    const now = new Date();
+    const toIso = (d) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    setFAnio('all');
+    setFMes('all');
+    if (preset === 'hoy') {
+      const h = toIso(now);
+      setFDesde(h);
+      setFHasta(h);
+    } else if (preset === 'mes_actual') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setFDesde(toIso(start));
+      setFHasta(toIso(now));
+    } else if (preset === 'ultimos_30') {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 30);
+      setFDesde(toIso(start));
+      setFHasta(toIso(now));
+    } else if (preset === 'ultimos_90') {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 90);
+      setFDesde(toIso(start));
+      setFHasta(toIso(now));
+    } else if (preset === 'anio_actual') {
+      setFDesde(`${now.getFullYear()}-01-01`);
+      setFHasta(toIso(now));
+    }
   };
 
   const handleExportExcel = async () => {
@@ -180,7 +222,7 @@ export default function OrdenesCompraReportes({
         ['Generado:', new Date().toLocaleString('es-CO')],
         [
           'Filtros aplicados:',
-          `Año: ${fAnio === 'all' ? 'Todos' : fAnio} | Mes: ${fMes === 'all' ? 'Todos' : fMes} | Estado: ${fEstado} | Área: ${fArea === 'all' ? 'Todas' : fArea} | Moneda: ${fMoneda} | Régimen: ${fTipoCalculo}`,
+          `Año: ${fAnio === 'all' ? 'Todos' : fAnio} | Mes: ${fMes === 'all' ? 'Todos' : fMes} | Desde: ${fDesde || 'Inicio'} | Hasta: ${fHasta || 'Hoy'} | Estado: ${fEstado} | Área: ${fArea === 'all' ? 'Todas' : fArea} | Moneda: ${fMoneda} | Régimen: ${fTipoCalculo}`,
         ],
         [],
         ['INDICADOR CLAVE', 'VALOR'],
@@ -406,7 +448,25 @@ export default function OrdenesCompraReportes({
 
         <div className="ocr-filters-grid">
           <div className="ocr-f">
-            <label>📅 Año</label>
+            <label>📅 Desde (Fecha inicio)</label>
+            <input
+              type="date"
+              value={fDesde}
+              max={fHasta || undefined}
+              onChange={(e) => setFDesde(e.target.value)}
+            />
+          </div>
+          <div className="ocr-f">
+            <label>📅 Hasta (Fecha fin)</label>
+            <input
+              type="date"
+              value={fHasta}
+              min={fDesde || undefined}
+              onChange={(e) => setFHasta(e.target.value)}
+            />
+          </div>
+          <div className="ocr-f">
+            <label>🗓️ Año</label>
             <select value={fAnio} onChange={(e) => setFAnio(e.target.value)}>
               <option value="all">Todos los años</option>
               {catalogos.anios.map((a) => (
@@ -415,7 +475,7 @@ export default function OrdenesCompraReportes({
             </select>
           </div>
           <div className="ocr-f">
-            <label>🗓️ Mes</label>
+            <label>📆 Mes</label>
             <select value={fMes} onChange={(e) => setFMes(e.target.value)}>
               {MESES_OPCIONES.map((m) => (
                 <option key={m.value} value={m.value}>{m.label}</option>
@@ -461,6 +521,24 @@ export default function OrdenesCompraReportes({
               <option value="aiu">🏗️ Contratistas AIU</option>
             </select>
           </div>
+        </div>
+
+        <div className="ocr-quick-ranges">
+          <span className="ocr-qr-lbl">⚡ Rangos rápidos:</span>
+          <button type="button" onClick={() => applyQuickRange('hoy')}>Hoy</button>
+          <button type="button" onClick={() => applyQuickRange('mes_actual')}>Este mes</button>
+          <button type="button" onClick={() => applyQuickRange('ultimos_30')}>Últimos 30 días</button>
+          <button type="button" onClick={() => applyQuickRange('ultimos_90')}>Últimos 3 meses</button>
+          <button type="button" onClick={() => applyQuickRange('anio_actual')}>Año actual</button>
+          {(fDesde || fHasta) && (
+            <button
+              type="button"
+              className="ocr-qr-clear"
+              onClick={() => { setFDesde(''); setFHasta(''); }}
+            >
+              ✖ Quitar fechas
+            </button>
+          )}
         </div>
       </section>
 
@@ -1190,18 +1268,32 @@ export default function OrdenesCompraReportes({
         .ocr-body { padding: 16px 18px; }
 
         .ocr-filters-grid {
-          padding: 14px 18px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px;
+          padding: 14px 18px 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
           background: #FFFDF9;
         }
-        @media (max-width: 1100px) { .ocr-filters-grid { grid-template-columns: repeat(3, 1fr); } }
-        @media (max-width: 640px) { .ocr-filters-grid { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 1000px) { .ocr-filters-grid { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 560px) { .ocr-filters-grid { grid-template-columns: 1fr; } }
 
         .ocr-f label { display: block; font-size: 0.75rem; font-weight: 700; color: #3D1F14; margin-bottom: 4px; }
-        .ocr-f select {
+        .ocr-f select, .ocr-f input[type="date"] {
           width: 100%; padding: 7px 10px; border: 1px solid var(--color-border);
           border-radius: 9px; font-size: 0.83rem; background: #fff; color: #2C1810; font-family: inherit;
         }
-        .ocr-f select:focus { outline: none; border-color: #B8922E; }
+        .ocr-f select:focus, .ocr-f input[type="date"]:focus { outline: none; border-color: #B8922E; }
+
+        .ocr-quick-ranges {
+          padding: 0 18px 12px; background: #FFFDF9; display: flex; gap: 6px;
+          align-items: center; flex-wrap: wrap;
+        }
+        .ocr-qr-lbl { font-size: 0.76rem; font-weight: 700; color: #6B5B52; margin-right: 4px; }
+        .ocr-quick-ranges button {
+          border: 1px solid var(--color-border); background: #FAF5EF; color: #3D1F14;
+          border-radius: 999px; padding: 4px 11px; font-size: 0.75rem; font-weight: 700; cursor: pointer;
+        }
+        .ocr-quick-ranges button:hover { border-color: #B8922E; background: #FEF3C7; }
+        .ocr-quick-ranges button.ocr-qr-clear {
+          background: #FEE2E2; border-color: #FECACA; color: #991B1B;
+        }
 
         .ocr-btn {
           border: none; border-radius: 10px; padding: 8px 13px; font-weight: 700;

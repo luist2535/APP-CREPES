@@ -233,6 +233,8 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const fAnio = searchParams.get('anio') || 'all';
     const fMes = searchParams.get('mes') || 'all';
+    const fDesde = (searchParams.get('desde') || '').trim();
+    const fHasta = (searchParams.get('hasta') || '').trim();
     const fEstado = searchParams.get('estado') || 'todas';
     const fArea = searchParams.get('area') || 'all';
     const fMoneda = searchParams.get('moneda') || 'todas';
@@ -321,6 +323,12 @@ export async function GET(request) {
     const filtered = enriched.filter((o) => {
       if (fAnio !== 'all' && o.year !== fAnio) return false;
       if (fMes !== 'all' && o.month !== fMes) return false;
+      if (fDesde) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(o.fecha_norm) || o.fecha_norm < fDesde) return false;
+      }
+      if (fHasta) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(o.fecha_norm) || o.fecha_norm > fHasta) return false;
+      }
       if (fEstado !== 'todas') {
         if (fEstado === 'pendientes') {
           if (o.estado !== 'emitida' && o.estado !== 'borrador') return false;
