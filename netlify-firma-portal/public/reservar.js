@@ -383,6 +383,28 @@
     successModal.classList.add('hidden');
   });
 
+  // Cerrar modales con la X, clic fuera de la tarjeta o tecla Escape
+  const successCloseX = document.getElementById('success-close-x');
+  if (successCloseX) {
+    successCloseX.addEventListener('click', () => successModal.classList.add('hidden'));
+  }
+  successModal.addEventListener('click', (e) => {
+    if (e.target === successModal) successModal.classList.add('hidden');
+  });
+  confirmModal.addEventListener('click', (e) => {
+    if (e.target === confirmModal) {
+      confirmModal.classList.add('hidden');
+      pendingPayload = null;
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      successModal.classList.add('hidden');
+      confirmModal.classList.add('hidden');
+      pendingPayload = null;
+    }
+  });
+
   downloadFlyerBtn.addEventListener('click', () => {
     if (!currentFlyerDataUrl) return;
     const a = document.createElement('a');

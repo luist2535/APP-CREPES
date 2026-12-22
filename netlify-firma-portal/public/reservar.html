@@ -463,9 +463,11 @@
       background: rgba(30, 18, 10, 0.62);
       backdrop-filter: blur(3px);
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
       padding: 16px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       z-index: 1000;
       animation: fadeIn .18s ease;
     }
@@ -474,10 +476,26 @@
       border-radius: 20px;
       max-width: 470px;
       width: 100%;
-      overflow: hidden;
+      margin: auto;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
       box-shadow: 0 30px 70px rgba(0,0,0,.35);
       animation: popIn .22s cubic-bezier(.2,.9,.3,1.2);
     }
+    .modal-close-x {
+      margin-left: auto;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,.35);
+      background: rgba(255,255,255,.12);
+      color: #fff;
+      font-size: 1.3rem;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .modal-close-x:hover { background: rgba(255,255,255,.28); }
     .modal-head {
       background: linear-gradient(135deg, var(--espresso) 0%, var(--espresso-3) 100%);
       color: #fff;
@@ -759,6 +777,7 @@
           <h3 class="serif">Reserva de Sala de Juntas</h3>
           <p>Oficinas Administrativas · Logika</p>
         </div>
+        <button type="button" id="success-close-x" class="modal-close-x" aria-label="Cerrar">×</button>
       </div>
       <div class="modal-body" style="text-align:center;">
         <div class="success-badge">
