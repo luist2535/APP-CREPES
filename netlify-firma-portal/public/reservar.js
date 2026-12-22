@@ -36,6 +36,11 @@
   const successDetails = document.getElementById('success-details');
   const copyCodeBtn = document.getElementById('copy-code-btn');
   const successCloseBtn = document.getElementById('success-close-btn');
+  const successFlyerWrap = document.getElementById('success-flyer-wrap');
+  const successFlyerImg = document.getElementById('success-flyer-img');
+  const downloadFlyerBtn = document.getElementById('download-flyer-btn');
+  const copyFlyerBtn = document.getElementById('copy-flyer-btn');
+  let currentFlyerDataUrl = '';
 
   const lookupForm = document.getElementById('lookup-form');
   const lookupCode = document.getElementById('lookup-code');
@@ -52,6 +57,69 @@
   function fmtMin(mins) {
     const c = Math.min(24 * 60, Math.max(0, mins));
     return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
+  }
+
+  function formatHora12h(hhmm) {
+    const [h, m] = (hhmm || '00:00').split(':').map(Number);
+    const suf = h >= 12 ? 'pm' : 'am';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:${String(m || 0).padStart(2, '0')} ${suf}`;
+  }
+
+  async function buildFlyerDataUrl(fechaIso, horaIni, horaFin) {
+    const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = '/plantilla-reserva-sala.png';
+    });
+    const w = img.naturalWidth || 1080;
+    const h = img.naturalHeight || 1350;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const sx = w / 1080;
+    const sy = h / 1350;
+    const drawSegs = (segs, cx, y, size) => {
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const totalW = segs.reduce((acc, s) => {
+        ctx.font = `${s.italic ? 'italic' : 'normal'} ${s.bold ? '700' : '500'} ${size}px "Segoe UI", Roboto, Arial, sans-serif`;
+        return acc + ctx.measureText(s.text).width;
+      }, 0);
+      let x = cx - totalW / 2;
+      for (const s of segs) {
+        ctx.font = `${s.italic ? 'italic' : 'normal'} ${s.bold ? '700' : '500'} ${size}px "Segoe UI", Roboto, Arial, sans-serif`;
+        ctx.fillStyle = '#4A2C1D';
+        ctx.fillText(s.text, x, y);
+        x += ctx.measureText(s.text).width;
+      }
+    };
+
+    drawSegs([{ text: 'Nuestra sala de juntas,', bold: false }], 540 * sx, 362 * sy, Math.round(44 * sx));
+    drawSegs([{ text: 'estará reservada', bold: true, italic: true }], 540 * sx, 420 * sy, Math.round(46 * sx));
+
+    const [, mm, dd] = (fechaIso || '').split('-').map(Number);
+    ctx.fillStyle = '#3D2314';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.round(46 * sx)}px "Segoe UI", Roboto, Arial, sans-serif`;
+    ctx.fillText(`${dd} de`, 635 * sx, 548 * sy);
+    ctx.fillText(meses[(mm || 1) - 1] || '', 635 * sx, 602 * sy);
+
+    ctx.font = `600 ${Math.round(44 * sx)}px "Segoe UI", Roboto, Arial, sans-serif`;
+    ctx.fillText(`${formatHora12h(horaIni)} -`, 635 * sx, 696 * sy);
+    ctx.fillText(formatHora12h(horaFin), 635 * sx, 750 * sy);
+
+    drawSegs([{ text: 'Gracias por ayudarnos a', bold: false }], 540 * sx, 855 * sy, Math.round(35 * sx));
+    drawSegs([{ text: 'cuidar ', bold: true }, { text: 'y ', bold: false }, { text: 'respetar ', bold: true }, { text: 'los', bold: false }], 540 * sx, 902 * sy, Math.round(35 * sx));
+    drawSegs([{ text: 'espacios que compartimos.', bold: true }], 540 * sx, 949 * sy, Math.round(35 * sx));
+
+    return canvas.toDataURL('image/png');
   }
 
   function getMonthKey(d) {
@@ -281,6 +349,13 @@
           </div>
         `;
         successModal.classList.remove('hidden');
+        try {
+          currentFlyerDataUrl = await buildFlyerDataUrl(r.fecha, r.hora_inicio, r.hora_fin);
+          successFlyerImg.src = currentFlyerDataUrl;
+          successFlyerWrap.classList.remove('hidden');
+        } catch {
+          successFlyerWrap.classList.add('hidden');
+        }
         fTitulo.value = '';
         fDesc.value = '';
         await loadMonth();
@@ -306,6 +381,25 @@
 
   successCloseBtn.addEventListener('click', () => {
     successModal.classList.add('hidden');
+  });
+
+  downloadFlyerBtn.addEventListener('click', () => {
+    if (!currentFlyerDataUrl) return;
+    const a = document.createElement('a');
+    a.href = currentFlyerDataUrl;
+    a.download = `Reserva_Sala_${successCode.textContent}.png`;
+    a.click();
+  });
+
+  copyFlyerBtn.addEventListener('click', async () => {
+    if (!currentFlyerDataUrl || !navigator.clipboard || typeof ClipboardItem === 'undefined') return;
+    try {
+      const res = await fetch(currentFlyerDataUrl);
+      const blob = await res.blob();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      copyFlyerBtn.textContent = '✅ ¡Copiada!';
+      setTimeout(() => { copyFlyerBtn.textContent = '📋 Copiar para WhatsApp'; }, 2200);
+    } catch { /* ignore */ }
   });
 
   // Consultar reserva por código

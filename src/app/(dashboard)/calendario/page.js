@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { generateSalaReservaFlyer, copyFlyerPngToClipboard } from '@/lib/salaFlyerGenerator';
 
 function SearchableCategorySelect({ categories, selectedId, onChange, areaId }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -283,6 +284,8 @@ export default function CalendarioPage() {
   
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [flyerModal, setFlyerModal] = useState(null); // { dataUrl, fecha, hora_inicio, hora_fin, titulo }
+  const [flyerCopied, setFlyerCopied] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState('');
   
   // User info
@@ -599,6 +602,27 @@ export default function CalendarioPage() {
         const dataEventos = await resEventos.json();
         setEventos(dataEventos.eventos);
       }
+
+      // Si fue reserva de Sala de Juntas, generar imagen oficial para enviar al grupo
+      if (payload.tipo_evento === 'sala_juntas') {
+        try {
+          const dataUrl = await generateSalaReservaFlyer({
+            fecha: payload.fecha,
+            hora_inicio: payload.hora_inicio,
+            hora_fin: payload.hora_fin,
+          });
+          setFlyerCopied(false);
+          setFlyerModal({
+            dataUrl,
+            fecha: payload.fecha,
+            hora_inicio: payload.hora_inicio,
+            hora_fin: payload.hora_fin,
+            titulo: payload.titulo,
+          });
+        } catch (flyErr) {
+          console.warn('No se pudo generar imagen de reserva:', flyErr);
+        }
+      }
     } catch (err) {
       setSubmitError(err.message);
     } finally {
@@ -615,6 +639,26 @@ export default function CalendarioPage() {
     await handleScheduleVisit(null, overrideJustificacion.trim());
   };
 
+
+  const handleOpenSalaFlyer = async (ev) => {
+    try {
+      const dataUrl = await generateSalaReservaFlyer({
+        fecha: ev.fecha,
+        hora_inicio: ev.hora_inicio,
+        hora_fin: ev.hora_fin,
+      });
+      setFlyerCopied(false);
+      setFlyerModal({
+        dataUrl,
+        fecha: ev.fecha,
+        hora_inicio: ev.hora_inicio,
+        hora_fin: ev.hora_fin,
+        titulo: ev.titulo,
+      });
+    } catch (err) {
+      triggerAlert('Error', 'No se pudo generar la imagen de la reserva.', 'error');
+    }
+  };
 
   const handleCompleteAudit = (event) => {
     // Redirect to checklists module prefilled
@@ -686,6 +730,65 @@ export default function CalendarioPage() {
   return (
     <div className="calendario-page-container">
       {error && <div className="card error-card"><div className="card-body">❌ {error}</div></div>}
+
+      {flyerModal && (
+        <div className="cal-modal-overlay" onClick={() => setFlyerModal(null)}>
+          <div className="cal-modal" style={{ maxWidth: '440px', padding: '18px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#3D2314' }}>🖼️ Imagen Lista para el Grupo</h3>
+              <button
+                type="button"
+                onClick={() => setFlyerModal(null)}
+                style={{ border: 'none', background: 'transparent', fontSize: '1.4rem', cursor: 'pointer', lineHeight: 1 }}
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: '0.8rem', color: '#6B5B52' }}>
+              {flyerModal.titulo} · {flyerModal.fecha} ({flyerModal.hora_inicio} – {flyerModal.hora_fin})
+            </p>
+            <img
+              src={flyerModal.dataUrl}
+              alt="Imagen de Reserva Sala de Juntas"
+              style={{ width: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '12px', border: '1px solid #E5D8CC' }}
+            />
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap', marginTop: '14px' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ background: '#15803D', borderColor: '#15803D' }}
+                onClick={() => {
+                  const a = document.createElement('a');
+                  a.href = flyerModal.dataUrl;
+                  a.download = `Reserva_Sala_${flyerModal.fecha}.png`;
+                  a.click();
+                }}
+              >
+                📥 Descargar PNG
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  try {
+                    const ok = await copyFlyerPngToClipboard(flyerModal.dataUrl);
+                    if (ok) {
+                      setFlyerCopied(true);
+                      setTimeout(() => setFlyerCopied(false), 2500);
+                    } else {
+                      alert('Tu navegador no permite copiar imágenes directo; usa "Descargar PNG".');
+                    }
+                  } catch {
+                    alert('No se pudo copiar al portapapeles; usa "Descargar PNG".');
+                  }
+                }}
+              >
+                {flyerCopied ? '✅ ¡Copiada! Pega en WhatsApp' : '📋 Copiar Imagen'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== Conflict Override Modal for Area Chiefs ===== */}
       {conflictModal && (
@@ -888,10 +991,17 @@ export default function CalendarioPage() {
                             </div>
                           )}
                           {ev.tipo_evento === 'sala_juntas' && (
-                            <div className="event-action-box">
+                            <div className="event-action-box" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                               <div className="maint-notice-badge" style={{ background: '#FAF6F0', borderColor: '#E5D8CC', color: '#5C3A21' }}>
                                 🏢 Reserva de Sala de Juntas (incluye +1h de margen automático)
                               </div>
+                              <button
+                                type="button"
+                                className="btn btn-calendar-action btn-block"
+                                onClick={() => handleOpenSalaFlyer(ev)}
+                              >
+                                🖼️ Generar Imagen de Reserva (WhatsApp)
+                              </button>
                             </div>
                           )}
                         </div>
