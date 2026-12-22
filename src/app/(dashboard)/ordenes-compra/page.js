@@ -1020,7 +1020,7 @@ export default function OrdenesCompraPage() {
           <div className="oc-card-body">
             {/* Buscador Inteligente Multi-criterio */}
             <div className="oc-search-panel">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: '10px', marginBottom: '12px' }}>
+              <div className="oc-search-top">
                 <div className="oc-field">
                   <label>⚡ Búsqueda Rápida (los resultados exactos aparecen primero)</label>
                   <input
@@ -1167,7 +1167,7 @@ export default function OrdenesCompraPage() {
               </div>
             ) : (
               <div className="oc-table-scroll">
-                <table className="oc-items-table">
+                <table className="oc-items-table oc-orders-table">
                   <thead>
                     <tr>
                       <th>No. Orden</th>
@@ -1186,7 +1186,7 @@ export default function OrdenesCompraPage() {
                       const st = ESTADOS_OC[o.estado] || ESTADOS_OC.aprobada;
                       return (
                         <tr key={o.id}>
-                          <td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
                             <strong
                               style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
                               onClick={() => openPreview(o.id)}
@@ -1198,8 +1198,8 @@ export default function OrdenesCompraPage() {
                             )}
                           </td>
                           <td style={{ whiteSpace: 'nowrap' }}>{o.fecha_pedido || '—'}</td>
-                          <td>
-                            <strong>{o.proveedor_nombre}</strong>
+                          <td style={{ maxWidth: '195px' }}>
+                            <div style={{ fontWeight: 700, lineHeight: 1.25 }}>{o.proveedor_nombre}</div>
                             {o.tipo_calculo === 'aiu' && (
                               <span className="oc-photo-chip" title={`Administración ${o.aiu_admin_pct}% · Imprevistos ${o.aiu_imprev_pct}% · Utilidad ${o.aiu_utilidad_pct}%`}>
                                 🏗️ AIU
@@ -1207,9 +1207,9 @@ export default function OrdenesCompraPage() {
                             )}
                             {o.proveedor_nit && <div className="oc-mini-money">NIT: {o.proveedor_nit}</div>}
                           </td>
-                          <td>{o.cotizacion_no || <span className="oc-mini-money">—</span>}</td>
-                          <td style={{ maxWidth: '250px' }}>
-                            <div style={{ fontSize: '0.8rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={o.primer_item}>
+                          <td style={{ maxWidth: '115px', wordBreak: 'break-word' }}>{o.cotizacion_no || <span className="oc-mini-money">—</span>}</td>
+                          <td style={{ maxWidth: '175px' }}>
+                            <div style={{ fontSize: '0.78rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={o.primer_item}>
                               {o.primer_item || 'Sin detalle'}
                             </div>
                             <div className="oc-mini-money">
@@ -1217,7 +1217,7 @@ export default function OrdenesCompraPage() {
                               {o.images_count > 0 && <span className="oc-photo-chip">📷 {o.images_count}</span>}
                             </div>
                           </td>
-                          <td>{o.area_solicitante || <span className="oc-mini-money">—</span>}</td>
+                          <td style={{ maxWidth: '120px' }}>{o.area_solicitante || <span className="oc-mini-money">—</span>}</td>
                           <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
                             {fmtMoney(o.total, o.moneda)}
                           </td>
@@ -2651,10 +2651,16 @@ export default function OrdenesCompraPage() {
           background: #FAF5EF; border: 1px solid var(--color-border);
           border-radius: 14px; padding: 14px 16px; margin-bottom: 14px;
         }
+        .oc-search-top {
+          display: grid; grid-template-columns: 1fr 265px; gap: 10px; margin-bottom: 12px;
+        }
         .oc-search-grid {
           display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
         }
-        @media (max-width: 920px) { .oc-search-grid { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 920px) {
+          .oc-search-top { grid-template-columns: 1fr; }
+          .oc-search-grid { grid-template-columns: 1fr 1fr; }
+        }
         @media (max-width: 600px) { .oc-search-grid { grid-template-columns: 1fr; } }
 
         .oc-active-chip {
@@ -2879,18 +2885,22 @@ export default function OrdenesCompraPage() {
 
         .oc-btn-xs {
           border: 1px solid var(--color-border); background: #FAF5EF; color: #3D1F14;
-          border-radius: 7px; padding: 4px 8px; font-size: 0.75rem; font-weight: 600; cursor: pointer;
+          border-radius: 7px; padding: 4px 7px; font-size: 0.73rem; font-weight: 600; cursor: pointer;
+          white-space: nowrap;
         }
         .oc-btn-xs.excel { background: #DCFCE7; border-color: #86EFAC; color: #166534; }
         .oc-btn-xs.danger { background: #FEE2E2; border-color: #FECACA; color: #991B1B; }
+
+        .oc-orders-table th { padding: 8px 6px; font-size: 0.76rem; white-space: nowrap; }
+        .oc-orders-table td { padding: 7px 6px; font-size: 0.8rem; }
 
         .oc-search-input, .oc-filter-select {
           padding: 8px 11px; border: 1px solid var(--color-border); border-radius: 9px; font-size: 0.84rem;
         }
         .oc-search-input { min-width: 260px; }
-        .oc-status-pill { padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; white-space: nowrap; }
+        .oc-status-pill { padding: 3px 8px; border-radius: 999px; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
         .oc-photo-chip { margin-left: 6px; background: #FEF3C7; color: #92400E; padding: 1px 6px; border-radius: 6px; font-size: 0.71rem; font-weight: 700; }
-        .oc-hist-actions { display: flex; gap: 4px; justify-content: center; flex-wrap: nowrap; }
+        .oc-hist-actions { display: flex; gap: 3px; justify-content: center; flex-wrap: wrap; min-width: 145px; }
 
         .oc-modal-backdrop {
           position: fixed; inset: 0; background: rgba(24,14,8,0.62); z-index: 1100;
