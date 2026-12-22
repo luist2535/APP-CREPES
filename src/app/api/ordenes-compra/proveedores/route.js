@@ -41,7 +41,7 @@ export async function GET(request) {
     let orderBy = 'ORDER BY p.total_ordenes DESC, p.nombre ASC';
     if (sort === 'monto') orderBy = 'ORDER BY p.monto_acumulado DESC, p.nombre ASC';
     else if (sort === 'nombre') orderBy = 'ORDER BY p.nombre ASC';
-    else if (sort === 'reciente') orderBy = 'ORDER BY COALESCE(p.ultima_compra, "") DESC, p.total_ordenes DESC';
+    else if (sort === 'reciente') orderBy = "ORDER BY COALESCE(p.ultima_compra, '') DESC, p.total_ordenes DESC";
 
     const total = db.prepare(`SELECT COUNT(*) as c FROM proveedores_oc p ${where}`).get(...params)?.c || 0;
     const proveedores = db.prepare(`

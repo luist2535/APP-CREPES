@@ -359,7 +359,7 @@ export async function GET(request) {
       }
     }
     if (tipoCalculo && tipoCalculo !== 'todos') {
-      where += ' AND COALESCE(o.tipo_calculo, "normal") = ?';
+      where += " AND COALESCE(o.tipo_calculo, 'normal') = ?";
       params.push(tipoCalculo);
     }
     if (proveedorId) {
@@ -374,7 +374,7 @@ export async function GET(request) {
       params.push(`%${numeroQ}%`, `%${numeroQ}%`, `%${numeroQ}%`, digitsNoZero ? `%${digitsNoZero}%` : `%${numeroQ}%`);
 
       scoreTerms.push(
-        '(CASE WHEN UPPER(o.numero_oc) = ? THEN 1000 WHEN UPPER(o.numero_oc) LIKE ? THEN 800 WHEN UPPER(COALESCE(o.cotizacion_no, "")) = ? THEN 650 WHEN UPPER(COALESCE(o.cotizacion_no, "")) LIKE ? THEN 400 ELSE 100 END)'
+        "(CASE WHEN UPPER(o.numero_oc) = ? THEN 1000 WHEN UPPER(o.numero_oc) LIKE ? THEN 800 WHEN UPPER(COALESCE(o.cotizacion_no, '')) = ? THEN 650 WHEN UPPER(COALESCE(o.cotizacion_no, '')) LIKE ? THEN 400 ELSE 100 END)"
       );
       scoreParams.push(padded5, `%-${digitsNoZero.padStart(5, '0')}`, numeroQ.toUpperCase(), `${numeroQ.toUpperCase()}%`);
     }
@@ -387,7 +387,7 @@ export async function GET(request) {
       params.push(lk, lk, lk, lk);
 
       scoreTerms.push(
-        '(CASE WHEN UPPER(o.proveedor_nombre) LIKE ? THEN 500 WHEN UPPER(o.proveedor_nombre) LIKE ? THEN 320 WHEN UPPER(COALESCE(o.proveedor_nit, "")) LIKE ? THEN 450 ELSE 150 END)'
+        "(CASE WHEN UPPER(o.proveedor_nombre) LIKE ? THEN 500 WHEN UPPER(o.proveedor_nombre) LIKE ? THEN 320 WHEN UPPER(COALESCE(o.proveedor_nit, '')) LIKE ? THEN 450 ELSE 150 END)"
       );
       scoreParams.push(`${proveedorQ.toUpperCase()}%`, `%${proveedorQ.toUpperCase()}%`, `${proveedorQ.toUpperCase()}%`);
     }
