@@ -730,6 +730,17 @@ export default function DashboardLayout({ children }) {
           )
         },
         {
+          name: 'Bloqueos Horario',
+          path: '/bloqueos',
+          accessPath: '/bloqueos',
+          icon: (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          )
+        },
+        {
           name: 'Modo Visita',
           path: '/visitas',
           accessPath: '/visitas',
@@ -749,7 +760,12 @@ export default function DashboardLayout({ children }) {
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
           )
-        },
+        }
+      ]
+    },
+    {
+      title: 'ACTIVOS Y DOCUMENTOS',
+      items: [
         {
           name: 'Inventario / Escáner',
           path: '/equipos',
@@ -828,7 +844,7 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
-      title: 'ADMINISTRACIÓN',
+      title: 'COMPRAS',
       items: [
         {
           name: 'Órdenes de Compra',
@@ -842,18 +858,29 @@ export default function DashboardLayout({ children }) {
               <line x1="8" y1="17" x2="13" y2="17" />
             </svg>
           )
-        },
+        }
+      ]
+    },
+    {
+      title: 'REPORTES',
+      items: [
         {
-          name: 'Bloqueos Horario',
-          path: '/bloqueos',
-          accessPath: '/bloqueos',
+          name: 'Reportes por Área',
+          path: '/reportes',
+          accessPath: '/reportes',
           icon: (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              <line x1="18" y1="20" x2="18" y2="10" />
+              <line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
           )
-        },
+        }
+      ]
+    },
+    {
+      title: 'ADMINISTRACIÓN DEL SISTEMA',
+      items: [
         {
           name: 'Usuarios',
           path: '/admin?tab=usuarios',
@@ -899,23 +926,6 @@ export default function DashboardLayout({ children }) {
           icon: (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-            </svg>
-          )
-        }
-      ]
-    },
-    {
-      title: 'REPORTES',
-      items: [
-        {
-          name: 'Reportes por Área',
-          path: '/reportes',
-          accessPath: '/reportes',
-          icon: (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="20" x2="18" y2="10" />
-              <line x1="12" y1="20" x2="12" y2="4" />
-              <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
           )
         }
