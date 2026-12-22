@@ -286,6 +286,8 @@ export default function CalendarioPage() {
   const [submitError, setSubmitError] = useState('');
   const [flyerModal, setFlyerModal] = useState(null); // { dataUrl, fecha, hora_inicio, hora_fin, titulo }
   const [flyerCopied, setFlyerCopied] = useState(false);
+  const [salaPortalUrl, setSalaPortalUrl] = useState('https://crepes-actas-firma.netlify.app/reservar');
+  const [linkCopied, setLinkCopied] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState('');
   
   // User info
@@ -352,7 +354,11 @@ export default function CalendarioPage() {
 
       // Sincronizar reservas externas de Netlify (no bloqueante)
       try {
-        await fetch('/api/calendario/sync-netlify');
+        const syncRes = await fetch('/api/calendario/sync-netlify');
+        if (syncRes.ok) {
+          const syncData = await syncRes.json();
+          if (syncData.portalBookingUrl) setSalaPortalUrl(syncData.portalBookingUrl);
+        }
       } catch { /* ignore */ }
       
       // Fetch all events
@@ -895,13 +901,39 @@ export default function CalendarioPage() {
           
           {/* Day list card */}
           <div className="card shadow-md">
-            <div className="card-header">
+            <div className="card-header" style={{ flexWrap: 'wrap', gap: '8px' }}>
               <h3>📅 Visitas para el {selectedDateStr}</h3>
-              {(!showForm && userRole !== 8 && userRole !== 17) && (
-                <button className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>
-                  + Programar
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <a
+                  href={salaPortalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                  title="Abrir formulario externo de reserva de Sala de Juntas"
+                >
+                  🔗 Link Sala de Juntas
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  title="Copiar enlace externo de Sala de Juntas para compartir"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(salaPortalUrl);
+                      setLinkCopied(true);
+                      setTimeout(() => setLinkCopied(false), 2200);
+                    } catch { /* ignore */ }
+                  }}
+                >
+                  {linkCopied ? '✅ Copiado' : '📋 Copiar Link'}
                 </button>
-              )}
+                {(!showForm && userRole !== 8 && userRole !== 17) && (
+                  <button className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>
+                    + Programar
+                  </button>
+                )}
+              </div>
             </div>
             <div className="card-body day-events-body">
               
