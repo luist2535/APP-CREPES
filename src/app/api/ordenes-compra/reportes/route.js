@@ -554,7 +554,7 @@ export async function GET(request) {
 
     let mesPico = null;
     for (const m of porMes) {
-      if (!mesPico || m.total_ordenes > mesPico.total_ordenes) {
+      if (!mesPico || m.total_ordenes > mesPico.ordenes) {
         mesPico = { ym: m.ym, label: m.label, ordenes: m.total_ordenes, total_cop: m.total_cop };
       }
     }
