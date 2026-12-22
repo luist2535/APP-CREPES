@@ -1,15 +1,15 @@
 // Fuente única de verdad para Roles, Módulos y Acciones Granulares (Cliente + Servidor)
 
 const DEFAULT_ROLE_PERMISSIONS = {
-  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'calidad-bpm', 'plantillas', 'auditoria'],
-  2: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'calidad-bpm', 'plantillas'],
+  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'calidad-bpm', 'plantillas', 'auditoria', 'ordenes_compra'],
+  2: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'calidad-bpm', 'plantillas', 'ordenes_compra'],
   3: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'plantillas'],
   4: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas'],
   5: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'calidad-bpm', 'plantillas'],
   6: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'plantillas'],
   7: ['dashboard', 'calendario', 'visitas', 'reportes', 'archivos', 'plantillas'],
-  8: ['dashboard', 'territorial', 'calendario', 'reportes', 'archivos'],
-  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas', 'auditoria'],
+  8: ['dashboard', 'territorial', 'calendario', 'reportes', 'archivos', 'ordenes_compra'],
+  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas', 'auditoria', 'ordenes_compra'],
   10: ['dashboard', 'calendario', 'visitas', 'archivos'],
   11: ['dashboard', 'calendario', 'visitas', 'archivos'],
   12: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'archivos', 'actas_entrega'],
@@ -33,6 +33,7 @@ const MODULE_DEFINITIONS = [
   { key: 'bloqueos', nombre: 'Bloqueos de Horario', icon: '⏰', desc: 'Restricciones y bloqueos en el calendario de agendas' },
   { key: 'archivos', nombre: 'Repositorio Documental', icon: '📁', desc: 'Biblioteca de documentos, manuales y evidencias' },
   { key: 'actas_entrega', nombre: 'Actas de Entrega de Equipos', icon: '📝', desc: 'Creación y gestión de actas digitales TEC-F-03' },
+  { key: 'ordenes_compra', nombre: 'Órdenes de Compra (CP-F-CWB-01)', icon: '🧾', desc: 'Formulario administrativo de órdenes de compra con costos, imágenes y exportación Excel' },
   { key: 'plantillas', nombre: 'Plantillas de Visitas', icon: '⚙️', desc: 'Edición y configuración de ítems o checklists' },
   { key: 'auditoria', nombre: 'Bitácora de Sistema', icon: '🛡️', desc: 'Monitoreo en vivo de accesos, cambios antes/después y seguridad TI' },
   { key: 'admin', nombre: 'Configuración del Sistema', icon: '⚙️', desc: 'Administración de usuarios, PDVs y áreas funcionales' }

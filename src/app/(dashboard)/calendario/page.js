@@ -346,6 +346,11 @@ export default function CalendarioPage() {
   const loadData = async () => {
     try {
       setLoading(true);
+
+      // Sincronizar reservas externas de Netlify (no bloqueante)
+      try {
+        await fetch('/api/calendario/sync-netlify');
+      } catch { /* ignore */ }
       
       // Fetch all events
       const resEventos = await fetch('/api/calendario');
@@ -532,9 +537,9 @@ export default function CalendarioPage() {
       );
     }
 
-    // Validation: Category is mandatory for systems/maintenance roles when area is Sistemas/Mantenimiento
+    // Validation: Category is mandatory for systems/maintenance roles when area is Sistemas/Mantenimiento (only for visitas)
     const isSistemasOrMantenimiento = parseInt(formAreaId) === 3 || parseInt(formAreaId) === 7;
-    if (isSistemasOrMantenimiento && [1, 4, 9, 12, 16].includes(userRole)) {
+    if (formTipo !== 'sala_juntas' && isSistemasOrMantenimiento && [1, 4, 9, 12, 16].includes(userRole)) {
       if (!formCategoriaId) {
         setSubmitError('Debe clasificar la visita en una categoría.');
         setSubmitLoading(false);
@@ -543,8 +548,8 @@ export default function CalendarioPage() {
     }
 
     const payload = {
-      pdv_id: parseInt(formPdvId),
-      area_id: parseInt(formAreaId),
+      pdv_id: formTipo === 'sala_juntas' ? 9 : parseInt(formPdvId),
+      area_id: parseInt(formAreaId) || 1,
       titulo: formTitle,
       descripcion: formDesc,
       fecha: selectedDateStr,
@@ -829,16 +834,22 @@ export default function CalendarioPage() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     triggerConfirm(
-                                      '¿Eliminar Evento?',
-                                      `¿Estás seguro de que deseas eliminar este evento programado (${ev.titulo})? Esta acción también eliminará la visita si ya fue iniciada.`,
+                                      ev.tipo_evento === 'sala_juntas' ? '¿Cancelar Reserva de Sala?' : '¿Eliminar Evento?',
+                                      ev.tipo_evento === 'sala_juntas'
+                                        ? `¿Estás seguro de que deseas cancelar esta reserva (${ev.titulo})? Se liberará el horario y se enviará un correo de cancelación al solicitante.`
+                                        : `¿Estás seguro de que deseas eliminar este evento programado (${ev.titulo})? Esta acción también eliminará la visita si ya fue iniciada.`,
                                       async () => {
                                         try {
                                           const res = await fetch(`/api/calendario?id=${ev.id}`, { method: 'DELETE' });
+                                          const data = await res.json().catch(() => ({}));
                                           if (res.ok) {
-                                            triggerAlert('Evento Eliminado', 'El evento y sus registros asociados se han eliminado correctamente.', 'success');
+                                            triggerAlert(
+                                              ev.tipo_evento === 'sala_juntas' ? 'Reserva Cancelada' : 'Evento Eliminado',
+                                              data.message || 'El evento y sus registros asociados se han eliminado correctamente.',
+                                              'success'
+                                            );
                                             loadData();
                                           } else {
-                                            const data = await res.json();
                                             triggerAlert('Error al eliminar', data.error || 'Ocurrió un error en el servidor al intentar eliminar el evento.', 'error');
                                           }
                                         } catch (err) {
@@ -859,8 +870,8 @@ export default function CalendarioPage() {
                           {ev.descripcion && <p className="event-desc">📝 {ev.descripcion}</p>}
                           <p className="event-author">👤 Asignado por: {ev.usuario_nombre}</p>
                           
-                          {/* Completion / Access checks */}
-                          {!isCompleted && (
+                          {/* Completion / Access checks (solo aplica para visitas, no para Sala de Juntas) */}
+                          {!isCompleted && ev.tipo_evento !== 'sala_juntas' && (
                             <div className="event-action-box">
                               {userCanFill ? (
                                 <button 
@@ -874,6 +885,13 @@ export default function CalendarioPage() {
                                   ℹ️ Corresponde al área de <strong>{ev.area_nombre}</strong>. Solo su personal puede completar este checklist.
                                 </div>
                               )}
+                            </div>
+                          )}
+                          {ev.tipo_evento === 'sala_juntas' && (
+                            <div className="event-action-box">
+                              <div className="maint-notice-badge" style={{ background: '#FAF6F0', borderColor: '#E5D8CC', color: '#5C3A21' }}>
+                                🏢 Reserva de Sala de Juntas (incluye +1h de margen automático)
+                              </div>
                             </div>
                           )}
                         </div>
@@ -894,27 +912,75 @@ export default function CalendarioPage() {
             <div className="modal-backdrop no-print">
               <div className="modal-content card shadow-md animate-fade-in" style={{ maxWidth: '500px' }}>
                 <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3>📝 Programar Visita</h3>
+                  <h3>{formTipo === 'sala_juntas' ? '🏢 Reservar Sala de Juntas' : '📝 Programar Visita'}</h3>
                   <button className="modal-close-btn" onClick={() => setShowForm(false)}>×</button>
                 </div>
                 <div className="card-body modal-scrollable-body">
                   
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setFormTipo('visita')}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-border)',
+                        fontWeight: 600,
+                        fontSize: '0.84rem',
+                        cursor: 'pointer',
+                        background: formTipo !== 'sala_juntas' ? '#3D2314' : '#FAF6F0',
+                        color: formTipo !== 'sala_juntas' ? '#fff' : '#3D2314',
+                      }}
+                    >
+                      📋 Visita Operativa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormTipo('sala_juntas');
+                        setFormPdvId('9');
+                        setFormTipoVisitaId('');
+                        setFormCategoriaId('');
+                      }}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-border)',
+                        fontWeight: 600,
+                        fontSize: '0.84rem',
+                        cursor: 'pointer',
+                        background: formTipo === 'sala_juntas' ? '#3D2314' : '#FAF6F0',
+                        color: formTipo === 'sala_juntas' ? '#fff' : '#3D2314',
+                      }}
+                    >
+                      🏢 Sala de Juntas
+                    </button>
+                  </div>
+
                   {submitError && <div className="error-alert">{submitError}</div>}
+
+                  {formTipo === 'sala_juntas' && (
+                    <div style={{ background: '#FEF3C7', border: '1px solid #FDE68A', color: '#78350F', padding: '10px 12px', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '12px' }}>
+                      🏢 Reserva en <strong>Oficinas Administrativas (Logika)</strong>. Incluye <strong>+1 hora de margen</strong> automático y te enviaremos la confirmación a tu correo.
+                    </div>
+                  )}
 
                   <form onSubmit={handleScheduleVisit} className="scheduling-form">
                     <div className="form-group">
-                      <label className="form-label" htmlFor="form-title">Título de la Visita</label>
+                      <label className="form-label" htmlFor="form-title">{formTipo === 'sala_juntas' ? 'Motivo / Título de la Reunión' : 'Título de la Visita'}</label>
                       <input
                         id="form-title"
                         type="text"
                         className="form-input"
-                        placeholder="Ej: Inspección Mensual SST o Visita Calidad"
+                        placeholder={formTipo === 'sala_juntas' ? 'Ej: Comité semanal de Calidad' : 'Ej: Inspección Mensual SST o Visita Calidad'}
                         value={formTitle}
                         onChange={(e) => setFormTitle(e.target.value)}
                         required
                       />
                     </div>
 
+                    {formTipo !== 'sala_juntas' && (
+                      <>
                     <div className="form-group">
                       <label className="form-label" htmlFor="form-pdv">Punto de Venta (PDV)</label>
                       <select
@@ -977,6 +1043,8 @@ export default function CalendarioPage() {
                           areaId={formAreaId}
                         />
                       </div>
+                    )}
+                      </>
                     )}
 
                     <div className="form-row-split">

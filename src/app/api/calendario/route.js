@@ -25,6 +25,11 @@ export async function GET(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    const { syncNetlifyReservas } = require('@/lib/calendarioSync');
+    try {
+      await syncNetlifyReservas(db, user.id);
+    } catch { /* no bloqueante */ }
+
     const { searchParams } = new URL(request.url);
     const pdvId = searchParams.get('pdv_id');
     const fecha = searchParams.get('fecha'); // Format: YYYY-MM-DD
@@ -54,7 +59,7 @@ export async function GET(request) {
       params.push(activePdvId);
     } else {
       if (assignedCityId) {
-        query += ' AND p.ciudad_id = ?';
+        query += " AND (p.ciudad_id = ? OR e.tipo_evento = 'sala_juntas')";
         params.push(assignedCityId);
       }
       if (pdvId) {
@@ -125,18 +130,39 @@ export async function POST(request) {
 
     const db = getDb();
     const canOverride = OVERRIDE_ROLES.includes(rolInt);
+    const { SALA_JUNTAS_PDV_ID, pushLocalSlotsToNetlify } = require('@/lib/calendarioSync');
+    const isSalaJuntas = parseInt(pdv_id) === SALA_JUNTAS_PDV_ID || tipo_evento === 'sala_juntas';
 
-    // Check for schedule conflicts
-    const conflict = db.prepare(`
-      SELECT e.*, u.nombre as usuario_nombre
-      FROM eventos_calendario e
-      JOIN users u ON e.user_id = u.id
-      WHERE e.pdv_id = ? 
-        AND e.fecha = ? 
-        AND e.estado = 'programado'
-        AND e.hora_inicio < ? 
-        AND e.hora_fin > ?
-    `).get(pdv_id, fecha, hora_fin, hora_inicio);
+    // Check for schedule conflicts (Sala de Juntas incluye margen de 1 hora después de cada reserva)
+    let conflict = null;
+    if (isSalaJuntas) {
+      const toMin = (hhmm) => {
+        const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+      const sameDay = db.prepare(`
+        SELECT e.*, u.nombre as usuario_nombre
+        FROM eventos_calendario e
+        JOIN users u ON e.user_id = u.id
+        WHERE e.pdv_id = ?
+          AND e.fecha = ?
+          AND e.estado = 'programado'
+      `).all(pdv_id, fecha);
+      const reqStart = toMin(hora_inicio);
+      const reqEndBuf = toMin(hora_fin) + 60;
+      conflict = sameDay.find((ev) => reqStart < toMin(ev.hora_fin) + 60 && reqEndBuf > toMin(ev.hora_inicio)) || null;
+    } else {
+      conflict = db.prepare(`
+        SELECT e.*, u.nombre as usuario_nombre
+        FROM eventos_calendario e
+        JOIN users u ON e.user_id = u.id
+        WHERE e.pdv_id = ? 
+          AND e.fecha = ? 
+          AND e.estado = 'programado'
+          AND e.hora_inicio < ? 
+          AND e.hora_fin > ?
+      `).get(pdv_id, fecha, hora_fin, hora_inicio);
+    }
 
     if (conflict) {
       // If the user can override conflicts (chief / admin) and provided a justification, allow it
@@ -194,33 +220,41 @@ export async function POST(request) {
     }
 
     // Get PDV and area info for email
-    const pdvInfo = db.prepare('SELECT p.nombre as pdv_nombre, c.nombre as ciudad_nombre FROM pdv p JOIN ciudades c ON p.ciudad_id = c.id WHERE p.id = ?').get(pdv_id);
+    const effectivePdvId = isSalaJuntas ? SALA_JUNTAS_PDV_ID : pdv_id;
+    const pdvInfo = db.prepare('SELECT p.nombre as pdv_nombre, c.nombre as ciudad_nombre FROM pdv p JOIN ciudades c ON p.ciudad_id = c.id WHERE p.id = ?').get(effectivePdvId);
     const areaInfo = db.prepare('SELECT nombre FROM areas WHERE id = ?').get(parseInt(area_id));
+
+    const salaCode = isSalaJuntas ? `SALA-${Math.random().toString(36).substring(2, 6).toUpperCase()}` : null;
+    const finalTitle = isSalaJuntas
+      ? (titulo.startsWith('[Sala]') ? titulo : `[Sala] [${salaCode}] ${titulo}`)
+      : titulo;
 
     const info = db.prepare(`
       INSERT INTO eventos_calendario (pdv_id, user_id, area_id, titulo, descripcion, fecha, hora_inicio, hora_fin, tipo_evento, outlook_id, override_justificacion)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(pdv_id, user.id, parseInt(area_id), titulo, descripcion || '', fecha, hora_inicio, hora_fin, tipo_evento || 'visita', outlook_id, override_justificacion || null);
+    `).run(effectivePdvId, user.id, parseInt(area_id), finalTitle, descripcion || '', fecha, hora_inicio, hora_fin, tipo_evento || 'visita', outlook_id, override_justificacion || null);
 
     const createdEventId = info.lastInsertRowid;
 
-    // Automatically create a row in the visitas table in 'pendiente' state
-    db.prepare(`
-      INSERT INTO visitas (pdv_id, user_id, area_id, tipo_visita_id, plantilla_id, fecha, hora_inicio, hora_fin, responsable_id, estado, observaciones, evento_id, campos_personalizados, categoria_id)
-      VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'pendiente', ?, ?, ?, ?)
-    `).run(
-      parseInt(pdv_id),
-      user.id,
-      parseInt(area_id),
-      tipo_visita_id ? parseInt(tipo_visita_id) : null,
-      plantilla_id ? parseInt(plantilla_id) : null,
-      fecha,
-      responsableId,
-      descripcion || '',
-      createdEventId,
-      campos_personalizados || null,
-      categoria_id ? parseInt(categoria_id) : null
-    );
+    // Automatically create a row in the visitas table in 'pendiente' state ONLY for operational visits (not Sala de Juntas)
+    if (!isSalaJuntas) {
+      db.prepare(`
+        INSERT INTO visitas (pdv_id, user_id, area_id, tipo_visita_id, plantilla_id, fecha, hora_inicio, hora_fin, responsable_id, estado, observaciones, evento_id, campos_personalizados, categoria_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'pendiente', ?, ?, ?, ?)
+      `).run(
+        parseInt(effectivePdvId),
+        user.id,
+        parseInt(area_id),
+        tipo_visita_id ? parseInt(tipo_visita_id) : null,
+        plantilla_id ? parseInt(plantilla_id) : null,
+        fecha,
+        responsableId,
+        descripcion || '',
+        createdEventId,
+        campos_personalizados || null,
+        categoria_id ? parseInt(categoria_id) : null
+      );
+    }
 
     // If this calendar event was scheduled from a PDV ticket request, mark the request as programmed
     if (solicitud_id) {
@@ -248,9 +282,38 @@ export async function POST(request) {
     // Sí notificar cuando sea de Mantenimiento (area_id = 3) o Sistemas (area_id = 7)
     // ==========================================
     try {
-      const areaInt = parseInt(area_id);
-      // Notificar al técnico / auxiliar responsable asignado
-      if (responsableUser && responsableUser.email) {
+      if (isSalaJuntas) {
+        const requester = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(user.id);
+        if (requester && requester.email) {
+          const toMin = (hhmm) => {
+            const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+            return (h || 0) * 60 + (m || 0);
+          };
+          const endBuf = toMin(hora_fin) + 60;
+          const bufStr = `${String(Math.floor(Math.min(1440, endBuf) / 60)).padStart(2, '0')}:${String(Math.min(1440, endBuf) % 60).padStart(2, '0')}`;
+          sendNotificationEmail({
+            to: requester.email,
+            subject: `Reserva Sala de Juntas [${salaCode}] (${fecha} ${hora_inicio}-${hora_fin}): ${titulo}`,
+            html: `
+              <div style="font-family:Arial,sans-serif;color:#2C1810;max-width:560px">
+                <h2 style="color:#3D2314;margin-bottom:8px">Reserva Confirmada - Sala de Juntas</h2>
+                <p>Hola <strong>${requester.nombre}</strong>, tu reserva de la Sala de Juntas ha quedado registrada:</p>
+                <div style="background:#FAF6F0;border:1px solid #E5D8CC;border-radius:10px;padding:14px;margin:14px 0">
+                  <p style="margin:4px 0"><strong>Codigo:</strong> ${salaCode}</p>
+                  <p style="margin:4px 0"><strong>Lugar:</strong> ${pdvInfo?.pdv_nombre || 'Oficinas Administrativas (Logika)'}</p>
+                  <p style="margin:4px 0"><strong>Reunion:</strong> ${titulo}</p>
+                  <p style="margin:4px 0"><strong>Fecha y Hora:</strong> ${fecha} de ${hora_inicio} a ${hora_fin}</p>
+                  <p style="margin:4px 0;color:#7C2D12"><strong>Margen automatico (+1h):</strong> Bloqueada hasta las ${bufStr}</p>
+                  ${descripcion ? `<p style="margin:4px 0"><strong>Notas:</strong> ${descripcion}</p>` : ''}
+                </div>
+              </div>
+            `
+          }).catch(() => {});
+        }
+      } else {
+        const areaInt = parseInt(area_id);
+        // Notificar al técnico / auxiliar responsable asignado
+        if (responsableUser && responsableUser.email) {
         sendNotificationEmail({
           to: responsableUser.email,
           subject: `📅 Nueva visita asignada (${areaInfo?.nombre || 'Operación'}): ${pdvInfo?.pdv_nombre || ''}`,
@@ -294,6 +357,7 @@ export async function POST(request) {
           }
         }
       }
+      }
     } catch (mailErr) {
       console.warn('Error no bloqueante al enviar correo de calendario:', mailErr.message);
     }
@@ -309,6 +373,10 @@ export async function POST(request) {
       datos_despues: { id: createdEventId, pdv: pdvInfo?.pdv_nombre, area: areaInfo?.nombre, fecha, hora_inicio, hora_fin, responsable: responsableUser?.nombre || null, override_justificacion: override_justificacion || null },
       request
     });
+
+    if (isSalaJuntas) {
+      pushLocalSlotsToNetlify(db).catch(() => {});
+    }
 
     return NextResponse.json({
       evento: createdEvent,
@@ -329,10 +397,11 @@ export async function DELETE(request) {
 
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
+    const motivo = searchParams.get('motivo') || 'Cancelada por el administrador';
     if (!id) return NextResponse.json({ error: 'ID de evento requerido' }, { status: 400 });
 
     const db = getDb();
-    const evento = db.prepare('SELECT id, titulo, pdv_id, fecha, hora_inicio, user_id FROM eventos_calendario WHERE id = ?').get(id);
+    const evento = db.prepare('SELECT id, titulo, pdv_id, fecha, hora_inicio, user_id, outlook_id, tipo_evento FROM eventos_calendario WHERE id = ?').get(id);
     if (!evento) return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 });
 
     if (parseInt(user.rol_id) !== 1 && parseInt(user.rol_id) > 9 && parseInt(evento.user_id) !== parseInt(user.id)) {
@@ -363,7 +432,26 @@ export async function DELETE(request) {
       request
     });
 
-    return NextResponse.json({ success: true, message: 'Evento eliminado exitosamente' });
+    const { SALA_JUNTAS_PDV_ID, pushLocalSlotsToNetlify, cancelNetlifyReserva } = require('@/lib/calendarioSync');
+    let cancelEmailSent = false;
+    if (evento.outlook_id && String(evento.outlook_id).startsWith('netlify-')) {
+      try {
+        const netlifyId = String(evento.outlook_id).replace(/^netlify-/, '');
+        const cRes = await cancelNetlifyReserva({ id: netlifyId, motivo });
+        cancelEmailSent = Boolean(cRes && cRes.emailSent);
+      } catch { /* no bloqueante */ }
+    }
+    if (parseInt(evento.pdv_id) === SALA_JUNTAS_PDV_ID) {
+      pushLocalSlotsToNetlify(db).catch(() => {});
+    }
+
+    return NextResponse.json({
+      success: true,
+      cancelEmailSent,
+      message: cancelEmailSent
+        ? 'Evento eliminado y se envió el correo de cancelación al solicitante.'
+        : 'Evento eliminado exitosamente'
+    });
   } catch (error) {
     console.error('Error al eliminar evento de calendario:', error);
     return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 });

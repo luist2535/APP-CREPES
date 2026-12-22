@@ -315,6 +315,109 @@ function getDb() {
       console.error('Error creando tabla notificaciones_enviadas:', e);
     }
 
+    // ── Tabla de Órdenes de Compra (Formato CP-F-CWB-01 - Administración) ───
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ordenes_compra (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          numero_oc TEXT NOT NULL,
+          codigo_formato TEXT DEFAULT 'CP-F-CWB-01',
+          fecha_formato TEXT DEFAULT '07-Dic-23',
+          version_formato TEXT DEFAULT '01',
+          proveedor_nombre TEXT NOT NULL,
+          proveedor_nit TEXT,
+          proveedor_direccion TEXT,
+          proveedor_telefono TEXT,
+          fecha_pedido TEXT NOT NULL,
+          fecha_entrega TEXT,
+          lugar_entrega TEXT,
+          cotizacion_no TEXT,
+          forma_pago TEXT,
+          moneda TEXT DEFAULT 'Pesos',
+          items TEXT NOT NULL,
+          anexos TEXT DEFAULT '[]',
+          incluir_miniaturas_tabla INTEGER DEFAULT 1,
+          subtotal REAL DEFAULT 0,
+          descuento_total REAL DEFAULT 0,
+          iva_total REAL DEFAULT 0,
+          total REAL DEFAULT 0,
+          valor_letras TEXT,
+          observaciones TEXT,
+          area_solicitante TEXT,
+          directora_nombre TEXT DEFAULT 'MARILUZ VILLARREAL VÁSQUEZ',
+          directora_cargo TEXT DEFAULT 'DIRECTORA ADMINISTRATIVA',
+          firma_autoriza TEXT,
+          estado TEXT DEFAULT 'emitida',
+          creado_por INTEGER,
+          aprobado_por INTEGER,
+          created_at TEXT DEFAULT (datetime('now', 'localtime')),
+          updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+          FOREIGN KEY (creado_por) REFERENCES users(id),
+          FOREIGN KEY (aprobado_por) REFERENCES users(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_oc_numero ON ordenes_compra(numero_oc);
+        CREATE INDEX IF NOT EXISTS idx_oc_estado ON ordenes_compra(estado);
+        CREATE INDEX IF NOT EXISTS idx_oc_created ON ordenes_compra(created_at DESC);
+      `);
+      for (const colDef of [
+        'hoja_origen TEXT',
+        'proveedor_id INTEGER',
+        "tipo_calculo TEXT DEFAULT 'normal'",
+        'descuento_global_pct REAL DEFAULT 0',
+        'transporte REAL DEFAULT 0',
+        'aiu_admin_pct REAL DEFAULT 0',
+        'aiu_admin_val REAL DEFAULT 0',
+        'aiu_imprev_pct REAL DEFAULT 0',
+        'aiu_imprev_val REAL DEFAULT 0',
+        'aiu_utilidad_pct REAL DEFAULT 0',
+        'aiu_utilidad_val REAL DEFAULT 0',
+        'aiu_iva_pct REAL DEFAULT 19',
+        "base_iva_aiu TEXT DEFAULT 'utilidad'",
+      ]) {
+        try { db.exec(`ALTER TABLE ordenes_compra ADD COLUMN ${colDef}`); } catch (e) {}
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_oc_proveedor_nombre ON ordenes_compra(proveedor_nombre);
+        CREATE INDEX IF NOT EXISTS idx_oc_proveedor_nit ON ordenes_compra(proveedor_nit);
+        CREATE INDEX IF NOT EXISTS idx_oc_hoja_origen ON ordenes_compra(hoja_origen);
+
+        CREATE TABLE IF NOT EXISTS proveedores_oc (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          nombre TEXT NOT NULL,
+          nit TEXT,
+          nit_limpio TEXT,
+          direccion TEXT,
+          telefono TEXT,
+          email TEXT,
+          contacto TEXT,
+          forma_pago TEXT,
+          moneda TEXT DEFAULT 'Pesos',
+          alias_busqueda TEXT,
+          notas TEXT,
+          activo INTEGER DEFAULT 1,
+          total_ordenes INTEGER DEFAULT 0,
+          monto_acumulado REAL DEFAULT 0,
+          ultima_compra TEXT,
+          created_at TEXT DEFAULT (datetime('now', 'localtime')),
+          updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_prov_oc_nombre ON proveedores_oc(nombre);
+        CREATE INDEX IF NOT EXISTS idx_prov_oc_nit ON proveedores_oc(nit_limpio);
+      `);
+      for (const pCol of [
+        "tipo_calculo TEXT DEFAULT 'normal'",
+        'aiu_admin_pct REAL DEFAULT 0',
+        'aiu_imprev_pct REAL DEFAULT 0',
+        'aiu_utilidad_pct REAL DEFAULT 0',
+        'aiu_iva_pct REAL DEFAULT 19',
+        "base_iva_aiu TEXT DEFAULT 'utilidad'",
+      ]) {
+        try { db.exec(`ALTER TABLE proveedores_oc ADD COLUMN ${pCol}`); } catch (e) {}
+      }
+    } catch (e) {
+      console.error('Error creando tabla ordenes_compra:', e);
+    }
+
     // Auto-importar activos fijos de Logika si aún no están en la BD
     try {
       const countLogika = db.prepare("SELECT count(*) as c FROM equipos WHERE pdv_id = 17").get();

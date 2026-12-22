@@ -162,6 +162,34 @@ export async function GET(request) {
       }
     }
 
+    // 6. Órdenes de Compra y Proveedores (CP-F-CWB-01)
+    if (hasPermission(user, 'ordenes_compra', db)) {
+      const digitsOnly = q.replace(/^oc[\s-]*/i, '').replace(/^0+/, '');
+      const ocs = db.prepare(`
+        SELECT o.id, o.numero_oc, o.proveedor_nombre, o.total, o.moneda, o.fecha_pedido, o.estado
+        FROM ordenes_compra o
+        LEFT JOIN proveedores_oc p ON o.proveedor_id = p.id
+        WHERE o.numero_oc LIKE ? OR o.numero_oc LIKE ? OR o.hoja_origen LIKE ?
+           OR o.proveedor_nombre LIKE ? OR o.proveedor_nit LIKE ? OR p.alias_busqueda LIKE ?
+           OR o.cotizacion_no LIKE ?
+        ORDER BY o.id DESC
+        LIMIT 6
+      `).all(like, digitsOnly ? `%${digitsOnly}%` : like, like, like, like, like, like);
+
+      for (const o of ocs) {
+        results.push({
+          id: `oc-${o.id}`,
+          category: 'Órdenes de Compra',
+          icon: '🧾',
+          code: o.numero_oc,
+          title: o.proveedor_nombre,
+          subtitle: `${o.fecha_pedido || ''} · Total: $${Number(o.total || 0).toLocaleString('es-CO')}`,
+          badge: o.estado === 'aprobada' ? 'Hecha' : o.estado,
+          link: '/ordenes-compra',
+        });
+      }
+    }
+
     return NextResponse.json({ results });
   } catch (error) {
     console.error('Global search error:', error);

@@ -42,7 +42,66 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // Probar conexión
+    const htmlBody = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; background: #FFFFFF;">
+          <div style="background-color: #3D2314; padding: 22px; text-align: center; color: white;">
+            <h2 style="margin: 0; color: #E8DDD4; font-size: 22px;">🥞 Crepes en Punto</h2>
+            <p style="margin: 6px 0 0; font-size: 13px; color: #D1C7BD;">Sistema de Gestión Operativa y Control de Calidad</p>
+          </div>
+          <div style="padding: 26px; color: #2C1810; font-size: 14px; line-height: 1.6;">
+            <h3 style="color: #166534; margin-top: 0; font-size: 18px;">✅ ¡Conexión de Correo Exitosa!</h3>
+            <p>Hola <strong>${user.nombre || 'Administrador'}</strong>,</p>
+            <p>Este es un correo de prueba enviado en tiempo real desde la plataforma <strong>Crepes en Punto</strong> para confirmar que la integración con el servidor de correo Gmail está funcionando a la perfección.</p>
+            
+            <div style="background: #F0FDF4; border-left: 4px solid #16A34A; padding: 14px 18px; margin: 20px 0; border-radius: 6px; font-size: 13px;">
+              <strong style="color: #166534; display: block; margin-bottom: 6px;">📋 Parámetros de la prueba:</strong>
+              • <strong>Servidor:</strong> ${host} (Puerto ${port})<br/>
+              • <strong>Cuenta Emisora:</strong> ${smtpUser}<br/>
+              • <strong>Destinatario:</strong> ${targetEmail}<br/>
+              • <strong>Fecha y Hora:</strong> ${new Date().toLocaleString('es-CO')}
+            </div>
+
+            <p style="font-size: 13px; color: #475569;">A partir de este momento, todas las alertas de asignación de tickets de mantenimiento, solicitudes de soporte y eventos programados se entregarán a sus respectivos destinatarios.</p>
+          </div>
+          <div style="background: #F8FAFC; padding: 14px; text-align: center; font-size: 11.5px; color: #94A3B8; border-top: 1px solid #E2E8F0;">
+            Crepes & Waffles · Crepes en Punto © 2026
+          </div>
+        </div>
+      `;
+
+    // Si existe relay en Netlify, usarlo primero por HTTPS (puerto 443)
+    const portalUrl = (process.env.REMOTE_SIGN_PORTAL_URL || '').trim().replace(/\/+$/, '');
+    const relaySecret = (process.env.REMOTE_SIGN_SECRET || '').trim();
+    if (portalUrl && relaySecret) {
+      try {
+        const relayRes = await fetch(`${portalUrl}/api/send-email`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-relay-secret': relaySecret,
+          },
+          body: JSON.stringify({
+            to: targetEmail,
+            subject: '🧪 Prueba de Notificación — Crepes en Punto',
+            html: htmlBody,
+            smtp: { host, port, user: smtpUser, pass: smtpPass },
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const relayData = await relayRes.json().catch(() => ({}));
+        if (relayRes.ok && relayData.ok) {
+          return NextResponse.json({
+            success: true,
+            message: `¡Correo de prueba enviado vía Netlify HTTPS a ${targetEmail}! Revisa tu bandeja de entrada o spam.`,
+            messageId: relayData.messageId
+          });
+        }
+      } catch {
+        // Continuar al intento SMTP directo si falla el relay
+      }
+    }
+
+    // Probar conexión SMTP directa
     const isSecure = port === 465;
     const transporter = nodemailer.createTransport({
       host,
@@ -81,32 +140,7 @@ export async function POST(request) {
       from: `"Crepes en Punto" <${smtpUser}>`,
       to: targetEmail,
       subject: '🧪 Prueba de Notificación — Crepes en Punto',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; background: #FFFFFF;">
-          <div style="background-color: #3D2314; padding: 22px; text-align: center; color: white;">
-            <h2 style="margin: 0; color: #E8DDD4; font-size: 22px;">🥞 Crepes en Punto</h2>
-            <p style="margin: 6px 0 0; font-size: 13px; color: #D1C7BD;">Sistema de Gestión Operativa y Control de Calidad</p>
-          </div>
-          <div style="padding: 26px; color: #2C1810; font-size: 14px; line-height: 1.6;">
-            <h3 style="color: #166534; margin-top: 0; font-size: 18px;">✅ ¡Conexión de Correo Exitosa!</h3>
-            <p>Hola <strong>${user.nombre || 'Administrador'}</strong>,</p>
-            <p>Este es un correo de prueba enviado en tiempo real desde la plataforma <strong>Crepes en Punto</strong> para confirmar que la integración con el servidor de correo Gmail está funcionando a la perfección.</p>
-            
-            <div style="background: #F0FDF4; border-left: 4px solid #16A34A; padding: 14px 18px; margin: 20px 0; border-radius: 6px; font-size: 13px;">
-              <strong style="color: #166534; display: block; margin-bottom: 6px;">📋 Parámetros de la prueba:</strong>
-              • <strong>Servidor:</strong> ${host} (Puerto ${port})<br/>
-              • <strong>Cuenta Emisora:</strong> ${smtpUser}<br/>
-              • <strong>Destinatario:</strong> ${targetEmail}<br/>
-              • <strong>Fecha y Hora:</strong> ${new Date().toLocaleString('es-CO')}
-            </div>
-
-            <p style="font-size: 13px; color: #475569;">A partir de este momento, todas las alertas de asignación de tickets de mantenimiento, solicitudes de soporte y eventos programados se entregarán a sus respectivos destinatarios.</p>
-          </div>
-          <div style="background: #F8FAFC; padding: 14px; text-align: center; font-size: 11.5px; color: #94A3B8; border-top: 1px solid #E2E8F0;">
-            Crepes & Waffles · Crepes en Punto © 2026
-          </div>
-        </div>
-      `
+      html: htmlBody
     });
 
     return NextResponse.json({

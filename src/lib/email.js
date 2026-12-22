@@ -40,6 +40,36 @@ async function sendNotificationEmail({ to, subject, html }) {
     return true;
   }
 
+  // Si existe el portal en Netlify configurado, enviar por HTTPS (puerto 443) para evitar bloqueo de puertos SMTP
+  const portalUrl = (process.env.REMOTE_SIGN_PORTAL_URL || '').trim().replace(/\/+$/, '');
+  const relaySecret = (process.env.REMOTE_SIGN_SECRET || '').trim();
+  if (portalUrl && relaySecret) {
+    try {
+      const res = await fetch(`${portalUrl}/api/send-email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-relay-secret': relaySecret,
+        },
+        body: JSON.stringify({
+          to,
+          subject,
+          html,
+          smtp: { host, port, user, pass },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        console.log(`✅ Correo enviado vía Netlify HTTPS a ${to}. ID: ${data.messageId || 'ok'}`);
+        return true;
+      }
+      console.warn(`⚠️ Relay Netlify devolvió error (${res.status}): ${data.error || 'desconocido'}. Intentando SMTP directo...`);
+    } catch (relayErr) {
+      console.warn(`⚠️ No se pudo conectar al relay Netlify: ${relayErr.message}. Intentando SMTP directo...`);
+    }
+  }
+
   try {
     const transporter = nodemailer.createTransport({
       host,
