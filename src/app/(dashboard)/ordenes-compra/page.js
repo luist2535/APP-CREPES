@@ -96,17 +96,20 @@ function fmtMoney(val, moneda = 'Pesos') {
 export default function OrdenesCompraPage() {
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  // 4 Pestañas: 'buscar' | 'proveedores' | 'form' | 'reportes'
+  // 5 Pestañas: 'buscar' | 'pendientes' | 'proveedores' | 'reportes' | 'form'
   const [activeTab, setActiveTab] = useState('buscar');
 
   // KPIs globales + catálogos
   const [globalKpis, setGlobalKpis] = useState({
     total_ordenes: 0,
     hechas_count: 0,
+    pendientes_count: 0,
     anuladas_count: 0,
     monto_total_pesos: 0,
     total_proveedores: 0,
   });
+  const [pendientesList, setPendientesList] = useState([]);
+  const [pendientesLoading, setPendientesLoading] = useState(false);
   const [proveedoresCat, setProveedoresCat] = useState([]);
   const [areasList, setAreasList] = useState([]);
   const [pdvsList, setPdvsList] = useState([]);
@@ -324,6 +327,20 @@ export default function OrdenesCompraPage() {
     }
   }, [provQ, provSort]);
 
+  const fetchPendientes = useCallback(async () => {
+    setPendientesLoading(true);
+    try {
+      const res = await fetch('/api/ordenes-compra?estado=pendientes&sort=reciente&limit=100');
+      if (!res.ok) return;
+      const data = await res.json();
+      setPendientesList(data.ordenes || []);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setPendientesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     try {
       const u = JSON.parse(localStorage.getItem('user') || 'null');
@@ -331,19 +348,25 @@ export default function OrdenesCompraPage() {
     } catch {}
     if (typeof window !== 'undefined') {
       const t = new URLSearchParams(window.location.search).get('tab');
-      if (t && ['buscar', 'proveedores', 'form', 'reportes'].includes(t)) {
+      if (t && ['buscar', 'pendientes', 'proveedores', 'form', 'reportes'].includes(t)) {
         setActiveTab(t);
       }
     }
     loadMeta();
   }, [loadMeta]);
 
+  useEffect(() => {
+    if (activeTab === 'pendientes') {
+      fetchPendientes();
+    }
+  }, [activeTab, fetchPendientes]);
+
   // Sincronizar con clic desde el menú lateral (ej. "Reporte Órdenes de Compra" vs "Órdenes de Compra")
   useEffect(() => {
     const onSidebarNav = (ev) => {
       const detail = ev?.detail;
       if (detail?.base === '/ordenes-compra') {
-        setActiveTab(detail.tab && ['buscar', 'proveedores', 'form', 'reportes'].includes(detail.tab) ? detail.tab : 'buscar');
+        setActiveTab(detail.tab && ['buscar', 'pendientes', 'proveedores', 'form', 'reportes'].includes(detail.tab) ? detail.tab : 'buscar');
       }
     };
     window.addEventListener('crepes-sidebar-nav', onSidebarNav);
@@ -628,7 +651,7 @@ export default function OrdenesCompraPage() {
     setEstadoOc('aprobada');
   };
 
-  const buildPayload = () => ({
+  const buildPayload = (overrideEstado = null) => ({
     ...(editingId ? { id: editingId } : {}),
     proveedor_id: selectedProvId,
     numero_oc: numeroOc,
@@ -660,16 +683,19 @@ export default function OrdenesCompraPage() {
     directora_nombre: directoraNombre,
     directora_cargo: directoraCargo,
     firma_autoriza: firmaAutoriza || null,
-    estado: estadoOc,
+    estado: overrideEstado || estadoOc,
   });
 
-  const handleSave = async (downloadAfter = false) => {
-    if (!proveedorNombre.trim()) {
+  const handleSave = async (downloadAfter = false, overrideEstado = null) => {
+    const targetEstado = overrideEstado || estadoOc;
+    const isBorrador = targetEstado === 'borrador';
+
+    if (!isBorrador && !proveedorNombre.trim()) {
       showToast('error', 'Por favor ingresa el nombre del proveedor (Señores).');
       return;
     }
     const validItems = items.filter((i) => String(i.descripcion || '').trim() !== '');
-    if (validItems.length === 0) {
+    if (!isBorrador && validItems.length === 0) {
       showToast('error', 'Agrega al menos un ítem con su descripción.');
       return;
     }
@@ -680,13 +706,18 @@ export default function OrdenesCompraPage() {
       const res = await fetch('/api/ordenes-compra', {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload()),
+        body: JSON.stringify(buildPayload(targetEstado)),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo guardar la orden');
 
       const savedId = editingId || data.id;
-      showToast('success', data.message || 'Orden de compra guardada correctamente');
+      showToast(
+        'success',
+        isBorrador
+          ? `Orden ${numeroOc} guardada en Seguimiento / Pendientes para continuar después`
+          : (data.message || 'Orden de compra guardada correctamente')
+      );
 
       if (downloadAfter && savedId) {
         window.open(`/api/ordenes-compra?id=${savedId}&action=download`, '_blank');
@@ -694,12 +725,22 @@ export default function OrdenesCompraPage() {
 
       await loadMeta();
       await fetchOrdenes(1);
-      if (!editingId) {
-        const metaRes = await fetch('/api/ordenes-compra?action=meta');
-        const metaData = metaRes.ok ? await metaRes.json() : {};
-        resetForm(metaData.nextNumeroOc || 'OC-02113');
+      if (isBorrador) {
+        await fetchPendientes();
+        if (!editingId) {
+          const metaRes = await fetch('/api/ordenes-compra?action=meta');
+          const metaData = metaRes.ok ? await metaRes.json() : {};
+          resetForm(metaData.nextNumeroOc || 'OC-02113');
+        }
+        changeOcTab('pendientes');
+      } else {
+        if (!editingId) {
+          const metaRes = await fetch('/api/ordenes-compra?action=meta');
+          const metaData = metaRes.ok ? await metaRes.json() : {};
+          resetForm(metaData.nextNumeroOc || 'OC-02113');
+        }
+        changeOcTab('buscar');
       }
-      setActiveTab('buscar');
     } catch (err) {
       showToast('error', err.message);
     } finally {
@@ -826,6 +867,7 @@ export default function OrdenesCompraPage() {
       if (res.ok) {
         showToast('success', `Estado cambiado a ${ESTADOS_OC[nextEstado]?.label || nextEstado}`);
         fetchOrdenes(ocPage);
+        if (activeTab === 'pendientes') fetchPendientes();
         loadMeta();
       }
     } catch {}
@@ -925,6 +967,13 @@ export default function OrdenesCompraPage() {
             onClick={() => changeOcTab('buscar')}
           >
             🔎 Buscar Órdenes ({globalKpis.total_ordenes.toLocaleString('es-CO')})
+          </button>
+          <button
+            type="button"
+            className={`oc-btn ${activeTab === 'pendientes' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
+            onClick={() => changeOcTab('pendientes')}
+          >
+            ⏳ Seguimiento ({globalKpis.pendientes_count || 0})
           </button>
           <button
             type="button"
@@ -1299,6 +1348,156 @@ export default function OrdenesCompraPage() {
                   <button type="button" disabled={ocPage >= ocTotalPages} onClick={() => fetchOrdenes(ocPage + 1)}>Siguiente →</button>
                   <button type="button" disabled={ocPage >= ocTotalPages} onClick={() => fetchOrdenes(ocTotalPages)}>Última »</button>
                 </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          PESTAÑA 1.5: SEGUIMIENTO DE COTIZACIONES Y ÓRDENES PENDIENTES
+      ===================================================================== */}
+      {activeTab === 'pendientes' && (
+        <section className="oc-card">
+          <div className="oc-card-head" style={{ flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h2>⏳ Seguimiento de Cotizaciones y Órdenes Pendientes</h2>
+              <p className="oc-hint">
+                Aquí quedan guardadas las cotizaciones u órdenes que dejaste en proceso (<strong>Borrador</strong>) o <strong>Emitidas</strong>. Retómalas cuando quieras sin perder ítems, imágenes, anexos ni cálculos.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="oc-btn oc-btn-secondary"
+                onClick={() => fetchPendientes()}
+              >
+                🔄 Actualizar
+              </button>
+              <button
+                type="button"
+                className="oc-btn oc-btn-primary"
+                onClick={async () => {
+                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const d = r.ok ? await r.json() : {};
+                  resetForm(d.nextNumeroOc || 'OC-02113');
+                  setEstadoOc('borrador');
+                  changeOcTab('form');
+                }}
+              >
+                ➕ Iniciar Cotización Pendiente
+              </button>
+            </div>
+          </div>
+
+          <div className="oc-card-body">
+            {pendientesLoading && pendientesList.length === 0 ? (
+              <p style={{ textAlign: 'center', padding: '28px' }}>Cargando órdenes pendientes...</p>
+            ) : pendientesList.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '36px 16px', color: '#6B5B52' }}>
+                <div style={{ fontSize: '2.2rem', marginBottom: '6px' }}>🎉</div>
+                <strong>No tienes cotizaciones ni órdenes pendientes por terminar.</strong>
+                <p style={{ fontSize: '0.84rem', marginTop: '6px' }}>
+                  Cuando estés llenando una nueva orden y necesites dejarla pausada, usa el botón <strong>&ldquo;⏳ Guardar Pendiente (Seguir después)&rdquo;</strong>.
+                </p>
+              </div>
+            ) : (
+              <div className="oc-table-scroll">
+                <table className="oc-items-table oc-orders-table">
+                  <thead>
+                    <tr>
+                      <th>No. Orden</th>
+                      <th>Estado</th>
+                      <th>Fecha</th>
+                      <th>Proveedor</th>
+                      <th>Cotización</th>
+                      <th>Avance / Ítems</th>
+                      <th>Área / Destino</th>
+                      <th style={{ textAlign: 'right' }}>Total Parcial</th>
+                      <th style={{ textAlign: 'center' }}>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendientesList.map((o) => {
+                      const st = ESTADOS_OC[o.estado] || ESTADOS_OC.borrador;
+                      return (
+                        <tr key={o.id}>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <strong
+                              style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
+                              onClick={() => loadOrdenIntoForm(o.id, false)}
+                            >
+                              {o.numero_oc}
+                            </strong>
+                          </td>
+                          <td>
+                            <span className="oc-status-pill" style={{ background: st.bg, color: st.color }}>
+                              {st.icon} {o.estado === 'borrador' ? 'Pendiente / Borrador' : st.label}
+                            </span>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{o.fecha_pedido || '—'}</td>
+                          <td style={{ maxWidth: '195px' }}>
+                            <strong>{o.proveedor_nombre || 'PROVEEDOR POR DEFINIR'}</strong>
+                            {o.proveedor_nit && <div className="oc-mini-money">NIT: {o.proveedor_nit}</div>}
+                          </td>
+                          <td>{o.cotizacion_no || <span className="oc-mini-money">—</span>}</td>
+                          <td style={{ maxWidth: '185px' }}>
+                            <div style={{ fontSize: '0.78rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={o.primer_item}>
+                              {o.primer_item || 'Sin ítems aún'}
+                            </div>
+                            <div className="oc-mini-money">
+                              {o.items_count} ítem(s)
+                              {o.images_count > 0 && <span className="oc-photo-chip">📷 {o.images_count}</span>}
+                            </div>
+                          </td>
+                          <td>{o.area_solicitante || <span className="oc-mini-money">—</span>}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                            {fmtMoney(o.total, o.moneda)}
+                          </td>
+                          <td>
+                            <div className="oc-hist-actions">
+                              <button
+                                type="button"
+                                className="oc-btn-xs"
+                                style={{ background: '#FEF3C7', borderColor: '#F59E0B', color: '#78350F' }}
+                                title="Continuar llenando esta cotización/orden sin perder datos"
+                                onClick={() => loadOrdenIntoForm(o.id, false)}
+                              >
+                                ✏️ Continuar
+                              </button>
+                              <button
+                                type="button"
+                                className="oc-btn-xs excel"
+                                title="Finalizar y marcar como Hecha / Aprobada"
+                                onClick={() => handleQuickStatus(o.id, 'aprobada')}
+                              >
+                                ✅ Hecha
+                              </button>
+                              <button
+                                type="button"
+                                className="oc-btn-xs"
+                                title="Ver formato oficial"
+                                onClick={() => openPreview(o.id)}
+                              >
+                                👁️
+                              </button>
+                              {currentUser?.rol_id === 1 && (
+                                <button
+                                  type="button"
+                                  className="oc-btn-xs danger"
+                                  title="Eliminar borrador"
+                                  onClick={() => handleDelete(o)}
+                                >
+                                  🗑️
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -2165,6 +2364,16 @@ export default function OrdenesCompraPage() {
               👁️ Vista Previa Formato Oficial
             </button>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="oc-btn oc-btn-secondary"
+                style={{ background: '#FEF3C7', borderColor: '#F59E0B', color: '#78350F' }}
+                disabled={saving}
+                title="Guarda tu avance actual en Seguimiento / Pendientes para terminarlo después sin perder datos"
+                onClick={() => handleSave(false, 'borrador')}
+              >
+                {saving ? 'Guardando...' : '⏳ Guardar Pendiente (Seguir después)'}
+              </button>
               <button
                 type="button"
                 className="oc-btn oc-btn-primary"

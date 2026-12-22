@@ -10,12 +10,12 @@ async function pushLocalSlotsToNetlify(db) {
   const { portalUrl, secret } = getNetlifyConfig();
   if (!portalUrl || !secret) return { ok: false, skipped: true };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
   const rows = db.prepare(`
     SELECT e.id, e.fecha, e.hora_inicio, e.hora_fin, e.titulo, u.nombre as solicitante_nombre
     FROM eventos_calendario e
     LEFT JOIN users u ON e.user_id = u.id
-    WHERE e.pdv_id = ?
+    WHERE (e.pdv_id = ? OR e.tipo_evento = 'sala_juntas')
       AND e.fecha >= ?
       AND e.estado != 'cancelado'
     ORDER BY e.fecha ASC, e.hora_inicio ASC

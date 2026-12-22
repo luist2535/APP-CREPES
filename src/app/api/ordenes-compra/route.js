@@ -248,6 +248,7 @@ export async function GET(request) {
         SELECT
           COUNT(*) as total_ordenes,
           SUM(CASE WHEN estado = 'aprobada' THEN 1 ELSE 0 END) as hechas_count,
+          SUM(CASE WHEN estado IN ('borrador', 'emitida') THEN 1 ELSE 0 END) as pendientes_count,
           SUM(CASE WHEN tipo_calculo = 'aiu' THEN 1 ELSE 0 END) as aiu_count,
           SUM(CASE WHEN estado = 'anulada' THEN 1 ELSE 0 END) as anuladas_count,
           SUM(CASE WHEN estado != 'anulada' AND moneda = 'Pesos' THEN total ELSE 0 END) as monto_total_pesos
@@ -264,6 +265,7 @@ export async function GET(request) {
         kpis: {
           total_ordenes: stats?.total_ordenes || 0,
           hechas_count: stats?.hechas_count || 0,
+          pendientes_count: stats?.pendientes_count || 0,
           aiu_count: stats?.aiu_count || 0,
           anuladas_count: stats?.anuladas_count || 0,
           monto_total_pesos: stats?.monto_total_pesos || 0,
@@ -349,8 +351,12 @@ export async function GET(request) {
     const scoreParams = [];
 
     if (estado && estado !== 'todas') {
-      where += ' AND o.estado = ?';
-      params.push(estado);
+      if (estado === 'pendientes') {
+        where += " AND o.estado IN ('borrador', 'emitida')";
+      } else {
+        where += ' AND o.estado = ?';
+        params.push(estado);
+      }
     }
     if (tipoCalculo && tipoCalculo !== 'todos') {
       where += ' AND COALESCE(o.tipo_calculo, "normal") = ?';
@@ -520,13 +526,19 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const proveedorNombre = String(body.proveedor_nombre || '').trim();
+    const estado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : 'aprobada';
+    const isBorrador = estado === 'borrador';
+    const rawProvName = String(body.proveedor_nombre || '').trim();
+    const proveedorNombre = rawProvName || (isBorrador ? 'PROVEEDOR POR DEFINIR' : '');
     if (!proveedorNombre) {
       return NextResponse.json({ error: 'El nombre del proveedor (Señores) es obligatorio' }, { status: 400 });
     }
 
-    const rawItems = Array.isArray(body.items) ? body.items.filter((i) => String(i.descripcion || '').trim() !== '') : [];
-    if (rawItems.length === 0) {
+    const allItems = Array.isArray(body.items) ? body.items : [];
+    const rawItems = isBorrador
+      ? allItems
+      : allItems.filter((i) => String(i.descripcion || '').trim() !== '');
+    if (!isBorrador && rawItems.length === 0) {
       return NextResponse.json({ error: 'Debes agregar al menos un ítem con descripción' }, { status: 400 });
     }
 
@@ -541,26 +553,27 @@ export async function POST(request) {
     const numeroOc = String(body.numero_oc || '').trim() || getNextNumeroOc(db);
     const fechaPedido = String(body.fecha_pedido || new Date().toISOString().slice(0, 10));
     const anexos = Array.isArray(body.anexos) ? body.anexos : [];
-    const estado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : 'aprobada';
 
-    const provId = syncSupplierOnSave(db, {
-      proveedor_id: body.proveedor_id,
-      nombre: proveedorNombre,
-      nit: String(body.proveedor_nit || '').trim(),
-      direccion: String(body.proveedor_direccion || '').trim(),
-      telefono: String(body.proveedor_telefono || '').trim(),
-      forma_pago: String(body.forma_pago || '').trim(),
-      moneda,
-      total: calc.total,
-      fecha_pedido: fechaPedido,
-      estado,
-      tipo_calculo: calc.tipo_calculo,
-      aiu_admin_pct: calc.aiu_admin_pct,
-      aiu_imprev_pct: calc.aiu_imprev_pct,
-      aiu_utilidad_pct: calc.aiu_utilidad_pct,
-      aiu_iva_pct: calc.aiu_iva_pct,
-      base_iva_aiu: calc.base_iva_aiu,
-    });
+    const provId = rawProvName
+      ? syncSupplierOnSave(db, {
+          proveedor_id: body.proveedor_id,
+          nombre: proveedorNombre,
+          nit: String(body.proveedor_nit || '').trim(),
+          direccion: String(body.proveedor_direccion || '').trim(),
+          telefono: String(body.proveedor_telefono || '').trim(),
+          forma_pago: String(body.forma_pago || '').trim(),
+          moneda,
+          total: calc.total,
+          fecha_pedido: fechaPedido,
+          estado,
+          tipo_calculo: calc.tipo_calculo,
+          aiu_admin_pct: calc.aiu_admin_pct,
+          aiu_imprev_pct: calc.aiu_imprev_pct,
+          aiu_utilidad_pct: calc.aiu_utilidad_pct,
+          aiu_iva_pct: calc.aiu_iva_pct,
+          base_iva_aiu: calc.base_iva_aiu,
+        })
+      : null;
 
     const result = db.prepare(`
       INSERT INTO ordenes_compra (
@@ -675,9 +688,15 @@ export async function PUT(request) {
       return NextResponse.json({ message: `Estado actualizado a ${nextEstado}` });
     }
 
-    const proveedorNombre = String(body.proveedor_nombre || '').trim();
-    const rawItems = Array.isArray(body.items) ? body.items.filter((i) => String(i.descripcion || '').trim() !== '') : [];
-    if (!proveedorNombre || rawItems.length === 0) {
+    const nextEstado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : existing.estado;
+    const isBorrador = nextEstado === 'borrador';
+    const rawProvName = String(body.proveedor_nombre || '').trim();
+    const proveedorNombre = rawProvName || (isBorrador ? 'PROVEEDOR POR DEFINIR' : '');
+    const allItems = Array.isArray(body.items) ? body.items : [];
+    const rawItems = isBorrador
+      ? allItems
+      : allItems.filter((i) => String(i.descripcion || '').trim() !== '');
+    if (!isBorrador && (!proveedorNombre || rawItems.length === 0)) {
       return NextResponse.json({ error: 'Proveedor y al menos un ítem son obligatorios' }, { status: 400 });
     }
 

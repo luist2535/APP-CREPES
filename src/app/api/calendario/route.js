@@ -103,7 +103,8 @@ export async function POST(request) {
       tipo_evento, area_id, tipo_visita_id, plantilla_id,
       solicitud_id, campos_personalizados,
       override_justificacion, // provided when a chief confirms a conflict override
-      categoria_id
+      categoria_id,
+      notificar_email
     } = body;
 
     if (!pdv_id || !titulo || !fecha || !hora_inicio || !hora_fin || !area_id) {
@@ -229,10 +230,17 @@ export async function POST(request) {
       ? (titulo.startsWith('[Sala]') ? titulo : `[Sala] [${salaCode}] ${titulo}`)
       : titulo;
 
+    const cleanNotifyEmail = typeof notificar_email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(notificar_email.trim())
+      ? notificar_email.trim()
+      : '';
+    const finalDesc = isSalaJuntas && cleanNotifyEmail
+      ? `${descripcion ? descripcion + ' ' : ''}[Correo: ${cleanNotifyEmail}]`.trim()
+      : (descripcion || '');
+
     const info = db.prepare(`
       INSERT INTO eventos_calendario (pdv_id, user_id, area_id, titulo, descripcion, fecha, hora_inicio, hora_fin, tipo_evento, outlook_id, override_justificacion)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(effectivePdvId, user.id, parseInt(area_id), finalTitle, descripcion || '', fecha, hora_inicio, hora_fin, tipo_evento || 'visita', outlook_id, override_justificacion || null);
+    `).run(effectivePdvId, user.id, parseInt(area_id), finalTitle, finalDesc, fecha, hora_inicio, hora_fin, tipo_evento || 'visita', outlook_id, override_justificacion || null);
 
     const createdEventId = info.lastInsertRowid;
 
@@ -281,34 +289,48 @@ export async function POST(request) {
     // REGLA DE NEGOCIO: NUNCA notificar al Punto de Venta (PDV) cuando sea visita de Calidad (area_id = 4)
     // Sí notificar cuando sea de Mantenimiento (area_id = 3) o Sistemas (area_id = 7)
     // ==========================================
+    let salaEmailSent = false;
+    let salaNotifiedEmail = '';
     try {
       if (isSalaJuntas) {
         const requester = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(user.id);
-        if (requester && requester.email) {
+        const fallbackEmail = requester?.email && !requester.email.endsWith('@crepesenpunto.com') ? requester.email : '';
+        const targetEmail = cleanNotifyEmail || fallbackEmail;
+        if (targetEmail) {
+          salaNotifiedEmail = targetEmail;
           const toMin = (hhmm) => {
             const [h, m] = String(hhmm || '00:00').split(':').map(Number);
             return (h || 0) * 60 + (m || 0);
           };
           const endBuf = toMin(hora_fin) + 60;
           const bufStr = `${String(Math.floor(Math.min(1440, endBuf) / 60)).padStart(2, '0')}:${String(Math.min(1440, endBuf) % 60).padStart(2, '0')}`;
-          sendNotificationEmail({
-            to: requester.email,
+          salaEmailSent = await sendNotificationEmail({
+            to: targetEmail,
             subject: `Reserva Sala de Juntas [${salaCode}] (${fecha} ${hora_inicio}-${hora_fin}): ${titulo}`,
             html: `
-              <div style="font-family:Arial,sans-serif;color:#2C1810;max-width:560px">
-                <h2 style="color:#3D2314;margin-bottom:8px">Reserva Confirmada - Sala de Juntas</h2>
-                <p>Hola <strong>${requester.nombre}</strong>, tu reserva de la Sala de Juntas ha quedado registrada:</p>
-                <div style="background:#FAF6F0;border:1px solid #E5D8CC;border-radius:10px;padding:14px;margin:14px 0">
-                  <p style="margin:4px 0"><strong>Codigo:</strong> ${salaCode}</p>
-                  <p style="margin:4px 0"><strong>Lugar:</strong> ${pdvInfo?.pdv_nombre || 'Oficinas Administrativas (Logika)'}</p>
-                  <p style="margin:4px 0"><strong>Reunion:</strong> ${titulo}</p>
-                  <p style="margin:4px 0"><strong>Fecha y Hora:</strong> ${fecha} de ${hora_inicio} a ${hora_fin}</p>
-                  <p style="margin:4px 0;color:#7C2D12"><strong>Margen automatico (+1h):</strong> Bloqueada hasta las ${bufStr}</p>
-                  ${descripcion ? `<p style="margin:4px 0"><strong>Notas:</strong> ${descripcion}</p>` : ''}
+              <div style="font-family:Arial,sans-serif;color:#2C1810;max-width:580px;margin:0 auto;border:1px solid #E5D8CC;border-radius:12px;overflow:hidden;background:#FFFFFF;">
+                <div style="background-color:#3D2314;padding:20px;text-align:center;color:#FFFFFF;">
+                  <h2 style="margin:0;color:#E8DDD4;font-size:20px;">Reserva Confirmada - Sala de Juntas</h2>
+                  <p style="margin:6px 0 0;font-size:13px;color:#D1C7BD;">Crepes en Punto - Oficinas Administrativas (Logika)</p>
+                </div>
+                <div style="padding:22px;font-size:14px;line-height:1.6;">
+                  <p>Hola <strong>${requester?.nombre || user.nombre || 'Equipo'}</strong>,</p>
+                  <p>Tu reserva de la <strong>Sala de Juntas</strong> ha quedado registrada desde Crepes en Punto y sincronizada con el calendario:</p>
+                  <div style="background:#FEF3C7;border:1px dashed #B45309;border-radius:10px;padding:12px;text-align:center;margin:14px 0;">
+                    <div style="font-size:12px;color:#92400E;text-transform:uppercase;font-weight:bold;">Código de Reserva</div>
+                    <div style="font-size:22px;font-weight:bold;color:#3D2314;letter-spacing:2px;margin-top:2px;">${salaCode}</div>
+                  </div>
+                  <div style="background:#FAF6F0;border:1px solid #E5D8CC;border-radius:10px;padding:14px 16px;margin:14px 0;">
+                    <p style="margin:4px 0;"><strong>Lugar:</strong> ${pdvInfo?.pdv_nombre || 'Oficinas Administrativas (Logika)'}</p>
+                    <p style="margin:4px 0;"><strong>Reunión:</strong> ${titulo}</p>
+                    <p style="margin:4px 0;"><strong>Fecha y Hora:</strong> ${fecha} de ${hora_inicio} a ${hora_fin}</p>
+                    <p style="margin:4px 0;color:#7C2D12;"><strong>Margen automático (+1h):</strong> Bloqueada hasta las ${bufStr}</p>
+                    ${descripcion ? `<p style="margin:4px 0;"><strong>Notas:</strong> ${descripcion}</p>` : ''}
+                  </div>
                 </div>
               </div>
             `
-          }).catch(() => {});
+          });
         }
       } else {
         const areaInt = parseInt(area_id);
@@ -374,13 +396,24 @@ export async function POST(request) {
       request
     });
 
+    let netlifySynced = false;
     if (isSalaJuntas) {
-      pushLocalSlotsToNetlify(db).catch(() => {});
+      try {
+        const syncRes = await pushLocalSlotsToNetlify(db);
+        netlifySynced = Boolean(syncRes && syncRes.ok);
+      } catch { /* no bloqueante */ }
     }
 
     return NextResponse.json({
       evento: createdEvent,
-      message: 'Visita programada exitosamente, asignada al Auxiliar correspondiente'
+      emailSent: salaEmailSent,
+      notifiedEmail: salaNotifiedEmail || null,
+      netlifySynced,
+      message: isSalaJuntas
+        ? (salaEmailSent
+            ? `Sala de Juntas reservada, sincronizada con el link externo y confirmación enviada a ${salaNotifiedEmail}.`
+            : 'Sala de Juntas reservada y sincronizada con el link externo.')
+        : 'Visita programada exitosamente, asignada al Auxiliar correspondiente'
     });
   } catch (error) {
     console.error('Calendar POST error:', error);
@@ -401,7 +434,7 @@ export async function DELETE(request) {
     if (!id) return NextResponse.json({ error: 'ID de evento requerido' }, { status: 400 });
 
     const db = getDb();
-    const evento = db.prepare('SELECT id, titulo, pdv_id, fecha, hora_inicio, user_id, outlook_id, tipo_evento FROM eventos_calendario WHERE id = ?').get(id);
+    const evento = db.prepare('SELECT id, titulo, descripcion, pdv_id, fecha, hora_inicio, hora_fin, user_id, outlook_id, tipo_evento FROM eventos_calendario WHERE id = ?').get(id);
     if (!evento) return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 });
 
     if (parseInt(user.rol_id) !== 1 && parseInt(user.rol_id) > 9 && parseInt(evento.user_id) !== parseInt(user.id)) {
@@ -440,9 +473,41 @@ export async function DELETE(request) {
         const cRes = await cancelNetlifyReserva({ id: netlifyId, motivo });
         cancelEmailSent = Boolean(cRes && cRes.emailSent);
       } catch { /* no bloqueante */ }
+    } else if (parseInt(evento.pdv_id) === SALA_JUNTAS_PDV_ID || evento.tipo_evento === 'sala_juntas') {
+      // Enviar correo de cancelación también para reservas de Sala creadas desde la app local
+      try {
+        const { sendNotificationEmail } = require('@/lib/email');
+        const m = String(evento.descripcion || '').match(/\[Correo:\s*([^\]]+)\]/i);
+        const creator = db.prepare('SELECT nombre, email FROM users WHERE id = ?').get(evento.user_id);
+        const fallback = creator?.email && !creator.email.endsWith('@crepesenpunto.com') ? creator.email : '';
+        const targetEmail = (m && m[1]) ? m[1].trim() : fallback;
+        if (targetEmail) {
+          cancelEmailSent = await sendNotificationEmail({
+            to: targetEmail,
+            subject: `Reserva Cancelada - Sala de Juntas (${evento.fecha}): ${evento.titulo}`,
+            html: `
+              <div style="font-family:Arial,sans-serif;color:#2C1810;max-width:560px;margin:0 auto;border:1px solid #E5D8CC;border-radius:12px;overflow:hidden;background:#FFFFFF;">
+                <div style="background-color:#7F1D1D;padding:18px;text-align:center;color:#FFFFFF;">
+                  <h2 style="margin:0;font-size:19px;">Reserva Cancelada - Sala de Juntas</h2>
+                </div>
+                <div style="padding:20px;font-size:14px;line-height:1.6;">
+                  <p>Tu reserva de la <strong>Sala de Juntas</strong> ha sido cancelada:</p>
+                  <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:14px;margin:12px 0;">
+                    <p style="margin:4px 0;"><strong>Evento:</strong> ${evento.titulo}</p>
+                    <p style="margin:4px 0;"><strong>Fecha:</strong> ${evento.fecha} (${evento.hora_inicio} a ${evento.hora_fin || ''})</p>
+                    <p style="margin:4px 0;"><strong>Motivo:</strong> ${motivo}</p>
+                  </div>
+                </div>
+              </div>
+            `,
+          });
+        }
+      } catch { /* no bloqueante */ }
     }
-    if (parseInt(evento.pdv_id) === SALA_JUNTAS_PDV_ID) {
-      pushLocalSlotsToNetlify(db).catch(() => {});
+    if (parseInt(evento.pdv_id) === SALA_JUNTAS_PDV_ID || evento.tipo_evento === 'sala_juntas') {
+      try {
+        await pushLocalSlotsToNetlify(db);
+      } catch { /* no bloqueante */ }
     }
 
     return NextResponse.json({

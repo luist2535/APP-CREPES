@@ -293,6 +293,13 @@ export default function CalendarioPage() {
   // User info
   const [userRole, setUserRole] = useState(null);
   const [userId, setUserId] = useState(null);
+  const [formSalaEmail, setFormSalaEmail] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const u = JSON.parse(localStorage.getItem('user') || 'null');
+      return u?.email && !String(u.email).endsWith('@crepesenpunto.com') ? u.email : '';
+    } catch { return ''; }
+  });
 
   // Custom Confirm & Alert Modal States
   const [confirmModal, setConfirmModal] = useState({
@@ -569,6 +576,7 @@ export default function CalendarioPage() {
       plantilla_id: selectedPlantillaId,
       campos_personalizados: camposPersonalizados,
       categoria_id: formCategoriaId ? parseInt(formCategoriaId) : null,
+      ...(formTipo === 'sala_juntas' ? { notificar_email: formSalaEmail.trim() } : {}),
       ...(overrideJustif ? { override_justificacion: overrideJustif } : {})
     };
 
@@ -1120,6 +1128,21 @@ export default function CalendarioPage() {
                         required
                       />
                     </div>
+
+                    {formTipo === 'sala_juntas' && (
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="form-sala-email">Correo para recibir confirmación y código *</label>
+                        <input
+                          id="form-sala-email"
+                          type="email"
+                          className="form-input"
+                          placeholder="tu.correo@crepesywaffles.com"
+                          value={formSalaEmail}
+                          onChange={(e) => setFormSalaEmail(e.target.value)}
+                          required
+                        />
+                      </div>
+                    )}
 
                     {formTipo !== 'sala_juntas' && (
                       <>
