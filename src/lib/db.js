@@ -414,6 +414,78 @@ function getDb() {
       ]) {
         try { db.exec(`ALTER TABLE proveedores_oc ADD COLUMN ${pCol}`); } catch (e) {}
       }
+
+      // Auto-importar las 2,103 órdenes históricas y 249 proveedores desde data/oc-financieras-seed.json.gz si aún no están cargados
+      try {
+        const importedCount = db.prepare('SELECT COUNT(*) as c FROM ordenes_compra WHERE hoja_origen IS NOT NULL').get()?.c || 0;
+        const seedGzPath = path.join(process.cwd(), 'data', 'oc-financieras-seed.json.gz');
+        if (importedCount === 0 && fs.existsSync(seedGzPath)) {
+          const zlib = require('zlib');
+          const seedData = JSON.parse(zlib.gunzipSync(fs.readFileSync(seedGzPath)).toString('utf8'));
+          const provIdMap = new Map();
+
+          const insProv = db.prepare(`
+            INSERT INTO proveedores_oc (
+              nombre, nit, nit_limpio, direccion, telefono, email, contacto, forma_pago, moneda,
+              alias_busqueda, notas, activo, total_ordenes, monto_acumulado, ultima_compra,
+              tipo_calculo, aiu_admin_pct, aiu_imprev_pct, aiu_utilidad_pct, aiu_iva_pct, base_iva_aiu
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+
+          const insOc = db.prepare(`
+            INSERT INTO ordenes_compra (
+              numero_oc, hoja_origen, proveedor_id,
+              codigo_formato, fecha_formato, version_formato,
+              proveedor_nombre, proveedor_nit, proveedor_direccion, proveedor_telefono,
+              fecha_pedido, fecha_entrega, lugar_entrega, cotizacion_no, forma_pago, moneda,
+              items, anexos, incluir_miniaturas_tabla,
+              tipo_calculo, descuento_global_pct, transporte,
+              aiu_admin_pct, aiu_admin_val, aiu_imprev_pct, aiu_imprev_val,
+              aiu_utilidad_pct, aiu_utilidad_val, aiu_iva_pct, base_iva_aiu,
+              subtotal, descuento_total, iva_total, total, valor_letras,
+              observaciones, area_solicitante, directora_nombre, directora_cargo,
+              estado, creado_por
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+
+          const seedTx = db.transaction(() => {
+            for (const p of seedData.proveedores || []) {
+              const r = insProv.run(
+                p.nombre, p.nit || '', p.nit_limpio || null, p.direccion || '', p.telefono || '',
+                p.email || '', p.contacto || '', p.forma_pago || '', p.moneda || 'Pesos',
+                p.alias_busqueda || '', p.notas || '', p.activo ?? 1,
+                p.total_ordenes || 0, p.monto_acumulado || 0, p.ultima_compra || null,
+                p.tipo_calculo || 'normal', p.aiu_admin_pct || 0, p.aiu_imprev_pct || 0,
+                p.aiu_utilidad_pct || 0, p.aiu_iva_pct ?? 19, p.base_iva_aiu || 'utilidad'
+              );
+              provIdMap.set(p.id, r.lastInsertRowid);
+            }
+
+            for (const o of seedData.ordenes || []) {
+              const mappedProvId = o.proveedor_id ? (provIdMap.get(o.proveedor_id) || null) : null;
+              insOc.run(
+                o.numero_oc, o.hoja_origen, mappedProvId,
+                o.codigo_formato || 'CP-F-CWB-01', o.fecha_formato || '07-Dic-23', o.version_formato || '01',
+                o.proveedor_nombre, o.proveedor_nit || '', o.proveedor_direccion || '', o.proveedor_telefono || '',
+                o.fecha_pedido, o.fecha_entrega || '', o.lugar_entrega || '', o.cotizacion_no || '',
+                o.forma_pago || '', o.moneda || 'Pesos',
+                o.items || '[]', o.anexos || '[]', o.incluir_miniaturas_tabla ?? 1,
+                o.tipo_calculo || 'normal', o.descuento_global_pct || 0, o.transporte || 0,
+                o.aiu_admin_pct || 0, o.aiu_admin_val || 0, o.aiu_imprev_pct || 0, o.aiu_imprev_val || 0,
+                o.aiu_utilidad_pct || 0, o.aiu_utilidad_val || 0, o.aiu_iva_pct ?? 19, o.base_iva_aiu || 'utilidad',
+                o.subtotal || 0, o.descuento_total || 0, o.iva_total || 0, o.total || 0, o.valor_letras || '',
+                o.observaciones || '', o.area_solicitante || '',
+                o.directora_nombre || 'MARILUZ VILLARREAL VÁSQUEZ', o.directora_cargo || 'DIRECTORA ADMINISTRATIVA',
+                o.estado || 'aprobada', 1
+              );
+            }
+          });
+          seedTx();
+          console.log(`✅ Auto-importadas ${(seedData.ordenes || []).length} órdenes y ${(seedData.proveedores || []).length} proveedores desde semilla Git.`);
+        }
+      } catch (seedErr) {
+        console.error('Error auto-importando semilla de Órdenes de Compra:', seedErr);
+      }
     } catch (e) {
       console.error('Error creando tabla ordenes_compra:', e);
     }
