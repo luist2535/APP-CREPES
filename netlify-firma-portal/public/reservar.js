@@ -423,12 +423,51 @@
       const isCancelled = r.status === 'cancelada';
       lookupResult.className = `alert ${isCancelled ? 'alert-error' : 'alert-success'}`;
       lookupResult.innerHTML = `
-        <div><strong>${isCancelled ? '❌ CANCELADA' : '✅ CONFIRMADA'}</strong> · Código <strong>${escapeHtml(r.codigo)}</strong></div>
-        <div style="margin-top:4px;"><strong>Reunión:</strong> ${escapeHtml(r.titulo)}</div>
-        <div><strong>Fecha y hora:</strong> ${r.fecha} · ${r.hora_inicio} a ${r.hora_fin} (margen hasta ${r.bloqueado_hasta})</div>
-        <div><strong>Solicitante:</strong> ${escapeHtml(r.solicitante_nombre)} ${r.email_masked ? `(${escapeHtml(r.email_masked)})` : ''}</div>
-        ${isCancelled && r.cancelReason ? `<div style="margin-top:4px;"><strong>Motivo de cancelación:</strong> ${escapeHtml(r.cancelReason)}</div>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div><strong>${isCancelled ? '❌ CANCELADA' : '✅ CONFIRMADA'}</strong> · Código <strong>${escapeHtml(r.codigo)}</strong></div>
+            <div style="margin-top:4px;"><strong>Reunión:</strong> ${escapeHtml(r.titulo)}</div>
+            <div><strong>Fecha y hora:</strong> ${r.fecha} · ${r.hora_inicio} a ${r.hora_fin} (margen hasta ${r.bloqueado_hasta})</div>
+            <div><strong>Solicitante:</strong> ${escapeHtml(r.solicitante_nombre)} ${r.email_masked ? `(${escapeHtml(r.email_masked)})` : ''}</div>
+            ${isCancelled && r.cancelReason ? `<div style="margin-top:4px;"><strong>Motivo de cancelación:</strong> ${escapeHtml(r.cancelReason)}</div>` : ''}
+          </div>
+          ${!isCancelled ? `<button type="button" id="self-cancel-btn" class="btn" style="background:#B4372F;color:#fff;padding:8px 14px;font-size:0.82rem;white-space:nowrap;">🗑️ Cancelar esta cita</button>` : ''}
+        </div>
       `;
+
+      const selfCancelBtn = document.getElementById('self-cancel-btn');
+      if (selfCancelBtn) {
+        selfCancelBtn.addEventListener('click', async () => {
+          if (!confirm(`¿Seguro que deseas cancelar la reserva ${r.codigo} (${r.fecha} ${r.hora_inicio}–${r.hora_fin})? Se liberará el horario inmediatamente.`)) return;
+          const motivo = prompt('Motivo de la cancelación (opcional):', 'Cancelada por el solicitante') ?? '';
+          selfCancelBtn.disabled = true;
+          selfCancelBtn.textContent = 'Cancelando...';
+          try {
+            const cRes = await fetch('/api/reservas', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'self_cancel', codigo: r.codigo, motivo: motivo.trim() }),
+            });
+            const cData = await cRes.json();
+            if (!cRes.ok) {
+              showFeedback('error', cData.error || 'No se pudo cancelar la reserva.');
+              selfCancelBtn.disabled = false;
+              selfCancelBtn.textContent = '🗑️ Cancelar esta cita';
+              return;
+            }
+            lookupResult.className = 'alert alert-error';
+            lookupResult.innerHTML = `
+              <div><strong>❌ CANCELADA</strong> · Código <strong>${escapeHtml(r.codigo)}</strong></div>
+              <div style="margin-top:4px;">La cita fue cancelada y el horario quedó libre nuevamente.${cData.emailSent ? ' Te enviamos confirmación al correo.' : ''}</div>
+            `;
+            await loadMonth();
+          } catch {
+            showFeedback('error', 'Error de conexión al cancelar la cita.');
+            selfCancelBtn.disabled = false;
+            selfCancelBtn.textContent = '🗑️ Cancelar esta cita';
+          }
+        });
+      }
     } catch {
       lookupResult.className = 'alert alert-error';
       lookupResult.textContent = 'Error consultando el código.';

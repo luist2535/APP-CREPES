@@ -166,13 +166,16 @@ async function sendConfirmationEmail(booking: BookingSlot): Promise<{ sent: bool
   }
 }
 
-async function sendCancellationEmail(booking: BookingSlot, motivo: string): Promise<{ sent: boolean; error?: string }> {
+async function sendCancellationEmail(booking: BookingSlot, motivo: string, byUser = false): Promise<{ sent: boolean; error?: string }> {
   const smtp = createTransporter();
   if (!smtp || !booking.solicitante_email) {
     return { sent: false, error: 'SMTP no configurado o sin correo' };
   }
 
   const codigo = booking.codigo || booking.id;
+  const actorText = byUser
+    ? 'Te confirmamos que tu reserva de la <strong>Sala de Juntas</strong> ha sido <strong>cancelada</strong> según tu solicitud.'
+    : 'Te informamos que tu reserva de la <strong>Sala de Juntas</strong> ha sido <strong>cancelada</strong> por el administrador.';
   const html = `
     <div style="font-family: Arial, sans-serif; color: #2C1810; max-width: 580px; margin: 0 auto; border: 1px solid #FECACA; border-radius: 12px; overflow: hidden; background: #FFFFFF;">
       <div style="background-color: #991B1B; padding: 20px; text-align: center; color: #FFFFFF;">
@@ -181,7 +184,7 @@ async function sendCancellationEmail(booking: BookingSlot, motivo: string): Prom
       </div>
       <div style="padding: 22px; font-size: 14px; line-height: 1.6;">
         <p>Hola <strong>${booking.solicitante_nombre}</strong>,</p>
-        <p>Te informamos que tu reserva de la <strong>Sala de Juntas</strong> ha sido <strong>cancelada</strong> por el administrador.</p>
+        <p>${actorText}</p>
         <div style="background: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: 14px 16px; margin: 14px 0;">
           <p style="margin: 4px 0;"><strong>Codigo:</strong> ${codigo}</p>
           <p style="margin: 4px 0;"><strong>Reunion:</strong> ${booking.titulo}</p>
@@ -283,6 +286,15 @@ export default async (req: Request, _context: Context) => {
       return json({ pending });
     }
 
+    // Endpoint privado para que APP-CREPES sincronice citas canceladas por ticket
+    if (action === 'cancelled') {
+      if (!isAuthorized(req)) return json({ error: 'No autorizado' }, 401);
+      const cancelled = netlifyBookings
+        .filter((b) => b.status === 'cancelada')
+        .map((b) => ({ id: b.id, codigo: b.codigo || null }));
+      return json({ cancelled });
+    }
+
     // Endpoint público para ver disponibilidad del calendario
     const fecha = url.searchParams.get('fecha');
     const month = url.searchParams.get('month');
@@ -317,10 +329,68 @@ export default async (req: Request, _context: Context) => {
       return json({ error: 'JSON inválido' }, 400);
     }
 
+    // Cancelación pública usando el código de ticket (SALA-XXXX)
+    if (body.action === 'self_cancel') {
+      const targetCode = typeof body.codigo === 'string' ? body.codigo.trim().toUpperCase() : '';
+      const motivo = typeof body.motivo === 'string' && body.motivo.trim() ? body.motivo.trim() : 'Cancelada por el solicitante con su ticket';
+      if (!targetCode) {
+        return json({ error: 'Código de reserva requerido.' }, 400);
+      }
+
+      const { netlifyBookings, localSlots } = await getStoreData(store);
+      let cancelledBooking: BookingSlot | null = null;
+      let alreadyCancelled = false;
+
+      const updatedBookings = netlifyBookings.map((b) => {
+        if ((b.codigo || '').toUpperCase() === targetCode) {
+          if (b.status === 'cancelada') {
+            alreadyCancelled = true;
+            return b;
+          }
+          cancelledBooking = {
+            ...b,
+            status: 'cancelada',
+            cancelReason: motivo,
+            cancelledAt: new Date().toISOString(),
+          };
+          return cancelledBooking;
+        }
+        return b;
+      });
+
+      if (alreadyCancelled) {
+        return json({ error: `La reserva ${targetCode} ya se encontraba cancelada.` }, 400);
+      }
+      if (!cancelledBooking) {
+        return json({ error: `No se encontró una reserva activa con el código "${targetCode}".` }, 404);
+      }
+
+      await store.setJSON('netlify-bookings', updatedBookings);
+
+      const filteredLocal = localSlots.filter((ls) => (ls.codigo || '').toUpperCase() !== targetCode);
+      if (filteredLocal.length !== localSlots.length) {
+        await store.setJSON('local-slots', filteredLocal);
+      }
+
+      const emailResult = await sendCancellationEmail(cancelledBooking, motivo, true);
+      return json({
+        ok: true,
+        codigo: targetCode,
+        emailSent: emailResult.sent,
+        emailWarning: emailResult.error || null,
+      });
+    }
+
     // Acciones privadas de sincronización / cancelación desde APP-CREPES
-    if (body.action === 'sync_calendar' || body.action === 'mark_synced' || body.action === 'cancel_reserva') {
+    if (body.action === 'sync_calendar' || body.action === 'mark_synced' || body.action === 'cancel_reserva' || body.action === 'clear_all') {
       if (!isAuthorized(req)) return json({ error: 'No autorizado' }, 401);
       const { netlifyBookings, localSlots } = await getStoreData(store);
+
+      if (body.action === 'clear_all') {
+        await store.setJSON('netlify-bookings', []);
+        await store.setJSON('local-slots', []);
+        return json({ ok: true, cleared: true });
+      }
 
       if (body.action === 'mark_synced') {
         const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];

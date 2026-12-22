@@ -105,6 +105,25 @@ async function syncNetlifyReservas(db, fallbackUserId = 1) {
     console.warn('Error sincronizando reservas pendientes de Netlify:', err.message);
   }
 
+  // Sincronizar cancelaciones hechas por ticket en Netlify hacia el calendario local
+  try {
+    const cRes = await fetch(`${portalUrl}/api/reservas?action=cancelled`, {
+      headers: { 'x-relay-secret': secret },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (cRes.ok) {
+      const cData = await cRes.json();
+      const cancelledList = Array.isArray(cData.cancelled) ? cData.cancelled : [];
+      for (const item of cancelledList) {
+        if (item.id) {
+          db.prepare('DELETE FROM eventos_calendario WHERE outlook_id = ?').run(`netlify-${item.id}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Error sincronizando cancelaciones de Netlify:', err.message);
+  }
+
   try {
     await pushLocalSlotsToNetlify(db);
   } catch (err) {
