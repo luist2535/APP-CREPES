@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
-import { checkClientPermission } from '@/lib/permissions-config';
+import { checkClientPermission, checkClientActionPermission } from '@/lib/permissions-config';
 
 const ROUTE_MODULE_MAP = {
   '/dashboard': 'dashboard',
@@ -126,6 +126,7 @@ export default function DashboardLayout({ children }) {
   const [currentSearch, setCurrentSearch] = useState('');
   const [activeSidebarItem, setActiveSidebarItem] = useState('');
   const [modoVisitaOpen, setModoVisitaOpen] = useState(false);
+  const [reportesAreaOpen, setReportesAreaOpen] = useState(false);
   const [openCategories, setOpenCategories] = useState({
     inicio: true,
     operacion: false,
@@ -136,6 +137,7 @@ export default function DashboardLayout({ children }) {
     admin: false
   });
   const [visitasCounts, setVisitasCounts] = useState({ approval: 0, pending: 0 });
+  const [reportesCounts, setReportesCounts] = useState({ general: 0 });
   const fileInputRef = useRef(null);
   const router = useRouter();
   const pathname = usePathname();
@@ -144,6 +146,9 @@ export default function DashboardLayout({ children }) {
     setSidebarOpen(false);
     if (pathname === '/visitas') {
       setModoVisitaOpen(true);
+    }
+    if (pathname === '/reportes') {
+      setReportesAreaOpen(true);
     }
     const liveSearch = typeof window !== 'undefined' ? (window.location.search || '') : currentSearch;
     const activeCat = resolveSidebarCategory(pathname, liveSearch);
@@ -196,17 +201,26 @@ export default function DashboardLayout({ children }) {
         });
       }
     };
+    const onReportesCounts = (ev) => {
+      if (ev?.detail && typeof ev.detail === 'object') {
+        setReportesCounts({
+          general: Number(ev.detail.general) || 0,
+        });
+      }
+    };
     window.addEventListener('crepes-url-search-sync', onUrlSearchSync);
     window.addEventListener('crepes-open-avatar', onOpenAvatar);
     window.addEventListener('crepes-open-password', onOpenPw);
     window.addEventListener('crepes-open-notifs', onOpenNotifs);
     window.addEventListener('crepes-visitas-counts', onVisitasCounts);
+    window.addEventListener('crepes-reportes-counts', onReportesCounts);
     return () => {
       window.removeEventListener('crepes-url-search-sync', onUrlSearchSync);
       window.removeEventListener('crepes-open-avatar', onOpenAvatar);
       window.removeEventListener('crepes-open-password', onOpenPw);
       window.removeEventListener('crepes-open-notifs', onOpenNotifs);
       window.removeEventListener('crepes-visitas-counts', onVisitasCounts);
+      window.removeEventListener('crepes-reportes-counts', onReportesCounts);
     };
   }, []);
 
@@ -629,10 +643,22 @@ export default function DashboardLayout({ children }) {
               setVisitasCounts({ approval: approvalCount, pending: pendingCount });
             } catch (e) { }
           };
+          const loadReportesCounters = async () => {
+            if (!checkClientPermission(data.user, 'reportes')) return;
+            try {
+              const resR = await fetch(`/api/reportes?_t=${Date.now()}`, { cache: 'no-store' });
+              if (!resR.ok) return;
+              const dR = await resR.json();
+              const count = Array.isArray(dR.visitas) ? dR.visitas.length : 0;
+              setReportesCounts({ general: count });
+            } catch (e) { }
+          };
           loadVisitasCounters();
+          loadReportesCounters();
           const notifInterval = setInterval(() => {
             loadNotifs();
             loadVisitasCounters();
+            loadReportesCounters();
           }, 25000);
           window.__crepesNotifInterval && clearInterval(window.__crepesNotifInterval);
           window.__crepesNotifInterval = notifInterval;
@@ -894,6 +920,38 @@ export default function DashboardLayout({ children }) {
     }
   ].filter(sub => sub.visible);
 
+  const reportesAreaSubItems = [
+    {
+      name: 'Reporte General y Operaciones',
+      path: '/reportes?tab=general',
+      tab: 'general',
+      visible: hasAccess('/reportes'),
+      showCounter: true,
+      badgeCount: reportesCounts.general,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="16" y1="13" x2="8" y2="13" />
+          <line x1="16" y1="17" x2="8" y2="17" />
+        </svg>
+      )
+    },
+    {
+      name: 'Analítica de Comportamiento e Histórico por Sub-Área (Calidad)',
+      path: '/reportes?tab=calidad',
+      tab: 'calidad',
+      visible: hasAccess('/reportes') && checkClientActionPermission(user, 'reportes', 'calidad_avanzado'),
+      showCounter: false,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 3v18h18" />
+          <path d="M7 14l4-4 4 3 5-6" />
+        </svg>
+      )
+    }
+  ].filter(sub => sub.visible);
+
   const sections = [
     {
       id: 'inicio',
@@ -1107,6 +1165,10 @@ export default function DashboardLayout({ children }) {
           name: 'Reportes por Área',
           path: '/reportes',
           accessPath: '/reportes',
+          isCollapsible: true,
+          subMenuKey: 'reportesArea',
+          defaultTab: 'general',
+          children: reportesAreaSubItems,
           icon: (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="18" y1="20" x2="18" y2="10" />
@@ -1341,8 +1403,17 @@ export default function DashboardLayout({ children }) {
                     {section.items.map((item) => {
                       if (item.isCollapsible && Array.isArray(item.children)) {
                         const isParentRoute = pathname === item.path;
+                        const isSubOpen = item.subMenuKey === 'reportesArea' ? reportesAreaOpen : modoVisitaOpen;
+                        const toggleSubOpen = () => {
+                          if (item.subMenuKey === 'reportesArea') {
+                            setReportesAreaOpen(prev => !prev);
+                          } else {
+                            setModoVisitaOpen(prev => !prev);
+                          }
+                        };
+                        const fallbackTab = item.defaultTab || defaultModoVisitaTab;
                         const currentTabParam = isParentRoute
-                          ? (new URLSearchParams(currentSearch).get('tab') || defaultModoVisitaTab)
+                          ? (new URLSearchParams(currentSearch).get('tab') || fallbackTab)
                           : null;
                         const collapsedTotalBadge = item.children.reduce(
                           (sum, c) => sum + (c.showCounter ? (Number(c.badgeCount) || 0) : 0),
@@ -1353,15 +1424,15 @@ export default function DashboardLayout({ children }) {
                           <div key={`${section.id}-${item.name}`} className="sidebar-collapsible-group">
                             <button
                               type="button"
-                              className={`sidebar-sublink sidebar-collapsible-btn ${isParentRoute ? 'parent-active' : ''} ${modoVisitaOpen ? 'expanded' : ''}`}
-                              onClick={() => setModoVisitaOpen(prev => !prev)}
-                              aria-expanded={modoVisitaOpen}
+                              className={`sidebar-sublink sidebar-collapsible-btn ${isParentRoute ? 'parent-active' : ''} ${isSubOpen ? 'expanded' : ''}`}
+                              onClick={toggleSubOpen}
+                              aria-expanded={isSubOpen}
                               style={{ width: '100%', border: 'none', background: isParentRoute ? 'rgba(107, 58, 42, 0.45)' : 'transparent', textAlign: 'left', cursor: 'pointer' }}
                             >
                               <span className="sidebar-sublink-icon">{item.icon}</span>
                               <span className="sidebar-sublink-text">{item.name}</span>
-                              {!modoVisitaOpen && collapsedTotalBadge > 0 && (
-                                <span className="sidebar-sublink-badge has-items" title="Pendientes / Tareas">
+                              {!isSubOpen && collapsedTotalBadge > 0 && (
+                                <span className="sidebar-sublink-badge has-items" title="Registros / Pendientes">
                                   {collapsedTotalBadge}
                                 </span>
                               )}
@@ -1371,7 +1442,7 @@ export default function DashboardLayout({ children }) {
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
-                                  transform: modoVisitaOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                  transform: isSubOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                                   transition: 'transform 0.22s ease',
                                   opacity: 0.85
                                 }}
@@ -1382,7 +1453,7 @@ export default function DashboardLayout({ children }) {
                               </span>
                             </button>
 
-                            {modoVisitaOpen && (
+                            {isSubOpen && (
                               <div className="sidebar-submenu nested">
                                 {item.children.map((sub) => {
                                   const isSubActive = isParentRoute && currentTabParam === sub.tab;
@@ -1401,7 +1472,7 @@ export default function DashboardLayout({ children }) {
                                         setCurrentSearch(`?tab=${sub.tab}`);
                                         if (typeof window !== 'undefined') {
                                           window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
-                                            detail: { path: sub.path, base: '/visitas', tab: sub.tab, name: sub.name }
+                                            detail: { path: sub.path, base: item.path, tab: sub.tab, name: sub.name }
                                           }));
                                         }
                                       }}

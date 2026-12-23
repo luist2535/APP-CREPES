@@ -46,6 +46,43 @@ export default function ReportesPage() {
 
   // Analítica Calidad por Sub-Área (Módulo 6) States
   const [reporteTab, setReporteTab] = useState('general'); // 'general' | 'calidad'
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const initialTab = new URLSearchParams(window.location.search).get('tab');
+    if (initialTab === 'calidad' || initialTab === 'general') {
+      setReporteTab(initialTab);
+    }
+
+    const handleSidebarNav = (e) => {
+      if (e.detail && e.detail.base === '/reportes') {
+        const nextTab = e.detail.tab === 'calidad' ? 'calidad' : 'general';
+        setReporteTab(nextTab);
+      }
+    };
+    const handlePopState = () => {
+      const qTab = new URLSearchParams(window.location.search).get('tab');
+      setReporteTab(qTab === 'calidad' ? 'calidad' : 'general');
+    };
+    window.addEventListener('crepes-sidebar-nav', handleSidebarNav);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('crepes-sidebar-nav', handleSidebarNav);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.get('tab') !== reporteTab) {
+      currentUrl.searchParams.set('tab', reporteTab);
+      window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}`);
+    }
+    window.dispatchEvent(new CustomEvent('crepes-url-search-sync', {
+      detail: { search: `?tab=${reporteTab}` }
+    }));
+  }, [reporteTab]);
   const [calidadData, setCalidadData] = useState(null);
   const [calidadLoading, setCalidadLoading] = useState(false);
   const [calidadFechaInicio, setCalidadFechaInicio] = useState(
@@ -1212,6 +1249,13 @@ export default function ReportesPage() {
     );
   });
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('crepes-reportes-counts', {
+      detail: { general: filteredVisitas.length }
+    }));
+  }, [filteredVisitas.length]);
+
   const categoriasForArea = filtroArea
     ? (data?.categorias || []).filter(c => c.area_id === parseInt(filtroArea) && !c.padre_id)
     : [];
@@ -1220,64 +1264,27 @@ export default function ReportesPage() {
     <div className="rep-container">
       <div className="rep-header">
         <div>
-          <h1 className="rep-title">📊 Reportes por Área</h1>
-          <p className="rep-subtitle">Historial de visitas, tickets y actividades por área operativa</p>
+          <h1 className="rep-title">
+            {reporteTab === 'calidad'
+              ? '🔬 Analítica de Comportamiento e Histórico por Sub-Área (Calidad)'
+              : '📊 Reporte General y Operaciones'}
+          </h1>
+          <p className="rep-subtitle">
+            {reporteTab === 'calidad'
+              ? 'Indicadores de comportamiento, evolución temporal y análisis por sub-áreas de Calidad'
+              : `Historial de visitas, tickets y actividades por área operativa (${filteredVisitas.length} registros)`}
+          </p>
         </div>
-        <button
-          className="btn-export"
-          onClick={exportToExcel}
-          disabled={exportLoading || !filteredVisitas.length}
-          id="btn-exportar-excel"
-        >
-          {exportLoading ? '⏳ Exportando...' : '📥 Exportar Excel'}
-        </button>
-      </div>
-
-      {/* Master View / Tab Switcher */}
-      <div className="rep-master-tabs" style={{ display: 'flex', gap: '12px', margin: '16px 0 24px 0', borderBottom: '2px solid #E8DDD4', paddingBottom: '12px', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => setReporteTab('general')}
-          style={{
-            padding: '10px 20px',
-            borderRadius: '10px',
-            fontWeight: 'bold',
-            fontSize: '0.95rem',
-            border: 'none',
-            cursor: 'pointer',
-            background: reporteTab === 'general' ? '#8B6914' : '#F3EFEA',
-            color: reporteTab === 'general' ? '#FFF' : '#4A2518',
-            boxShadow: reporteTab === 'general' ? '0 4px 10px rgba(139, 105, 20, 0.25)' : 'none',
-            transition: 'all 0.2s ease',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}
-        >
-          📋 Reporte General y Operaciones ({filteredVisitas.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setReporteTab('calidad')}
-          style={{
-            padding: '10px 20px',
-            borderRadius: '10px',
-            fontWeight: 'bold',
-            fontSize: '0.95rem',
-            border: 'none',
-            cursor: 'pointer',
-            background: reporteTab === 'calidad' ? 'linear-gradient(135deg, #16A34A 0%, #15803D 100%)' : '#F0FDF4',
-            color: reporteTab === 'calidad' ? '#FFF' : '#166534',
-            boxShadow: reporteTab === 'calidad' ? '0 4px 12px rgba(22, 163, 74, 0.3)' : 'none',
-            border: reporteTab === 'calidad' ? 'none' : '1px solid #BBF7D0',
-            transition: 'all 0.2s ease',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}
-        >
-          🔬 Analítica de Comportamiento e Histórico por Sub-Área (Calidad)
-        </button>
+        {reporteTab === 'general' && (
+          <button
+            className="btn-export"
+            onClick={exportToExcel}
+            disabled={exportLoading || !filteredVisitas.length}
+            id="btn-exportar-excel"
+          >
+            {exportLoading ? '⏳ Exportando...' : '📥 Exportar Excel'}
+          </button>
+        )}
       </div>
 
       {reporteTab === 'general' && (
