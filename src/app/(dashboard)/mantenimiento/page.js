@@ -423,8 +423,6 @@ export default function MantenimientoPage() {
     ? [
         { id: 'dashboard', label: '📊 Dashboard' },
         { id: 'tickets', label: `📋 Gestión de Tickets (${stats.total || 0})` },
-        { id: 'crear', label: '➕ Crear Ticket' },
-        { id: 'novedad', label: '⚠️ Reportar Novedad' },
         { id: 'mis_tickets', label: `🛠️ Mis Tickets (${misAsignados.length})` },
         { id: 'tecnicos', label: '👷 Asignación de Técnicos' },
         { id: 'reportes', label: '📈 Indicadores y Reportes' },
@@ -499,9 +497,9 @@ export default function MantenimientoPage() {
       ===================================================================== */}
       {activeTab === 'dashboard' && (
         <div className="cw-stack">
-          {/* Accesos rápidos estilo Crepes & Waffles */}
-          <div className="cw-quick-banners">
-            {esAdmin && (
+          {/* Accesos rápidos principales (sin duplicar en pestañas) */}
+          {esAdmin && (
+            <div className="cw-quick-banners">
               <button type="button" className="cw-qbanner" onClick={() => setActiveTab('crear')}>
                 <div className="cw-qb-icon">➕</div>
                 <div className="cw-qb-text">
@@ -510,16 +508,16 @@ export default function MantenimientoPage() {
                 </div>
                 <span className="cw-qb-arrow">›</span>
               </button>
-            )}
-            <button type="button" className="cw-qbanner warm" onClick={() => setActiveTab('novedad')}>
-              <div className="cw-qb-icon">⚠️</div>
-              <div className="cw-qb-text">
-                <strong>Reportar Novedad</strong>
-                <span>Informa un problema encontrado directamente en el establecimiento.</span>
-              </div>
-              <span className="cw-qb-arrow">›</span>
-            </button>
-          </div>
+              <button type="button" className="cw-qbanner warm" onClick={() => setActiveTab('novedad')}>
+                <div className="cw-qb-icon">⚠️</div>
+                <div className="cw-qb-text">
+                  <strong>Reportar Novedad</strong>
+                  <span>Informa un problema encontrado directamente en el establecimiento.</span>
+                </div>
+                <span className="cw-qb-arrow">›</span>
+              </button>
+            </div>
+          )}
 
           {/* 6 Tarjetas KPI */}
           <div className="cw-kpi-grid">
@@ -989,6 +987,9 @@ export default function MantenimientoPage() {
               <h2>⚠️ Reportar Novedad en Establecimiento</h2>
               <p>Informa cualquier falla o daño encontrado durante tu visita. Tu usuario, la fecha/hora (Bogotá) y el número de ticket se registran automáticamente.</p>
             </div>
+            <button type="button" className="cw-btn sec" onClick={() => setActiveTab(esAdmin ? 'dashboard' : 'mis_tickets')}>
+              ← Volver
+            </button>
           </div>
           <form className="cw-card-body cw-form" onSubmit={handleReportNovedad}>
             <div className="cw-form-grid">
@@ -1045,7 +1046,6 @@ export default function MantenimientoPage() {
                 <h2>🛠️ Mis Tickets Asignados ({misAsignados.length})</h2>
                 <p>Consulta tus trabajos asignados, inicia la ejecución, registra observaciones, fotos del trabajo terminado y marca como resuelto.</p>
               </div>
-              <button type="button" className="cw-btn primary" onClick={() => setActiveTab('novedad')}>⚠️ Reportar Novedad</button>
             </div>
             <div className="cw-card-body">
               {misAsignados.length === 0 ? (
