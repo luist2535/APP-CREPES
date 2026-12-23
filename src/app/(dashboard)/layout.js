@@ -114,8 +114,19 @@ export default function DashboardLayout({ children }) {
     const onUrlSearchSync = (ev) => {
       setCurrentSearch(ev?.detail?.search ?? (typeof window !== 'undefined' ? window.location.search || '' : ''));
     };
+    const onOpenAvatar = () => setAvatarModalOpen(true);
+    const onOpenPw = () => { setPwError(''); setPwSuccess(''); setPasswordModalOpen(true); };
+    const onOpenNotifs = () => setNotifDrawerOpen(true);
     window.addEventListener('crepes-url-search-sync', onUrlSearchSync);
-    return () => window.removeEventListener('crepes-url-search-sync', onUrlSearchSync);
+    window.addEventListener('crepes-open-avatar', onOpenAvatar);
+    window.addEventListener('crepes-open-password', onOpenPw);
+    window.addEventListener('crepes-open-notifs', onOpenNotifs);
+    return () => {
+      window.removeEventListener('crepes-url-search-sync', onUrlSearchSync);
+      window.removeEventListener('crepes-open-avatar', onOpenAvatar);
+      window.removeEventListener('crepes-open-password', onOpenPw);
+      window.removeEventListener('crepes-open-notifs', onOpenNotifs);
+    };
   }, []);
 
   const handleAvatarFileChange = (e) => {
@@ -1122,14 +1133,16 @@ export default function DashboardLayout({ children }) {
       {/* Main Content Area */}
       <div className="main-content">
         <a href="#main-content" className="skip-link">Saltar al contenido principal</a>
-        <header className="header">
-          <button
-            className="header-menu-btn"
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            aria-label="Abrir menú"
-          >
-            ☰
-          </button>
+        <header className={`header ${pathname === '/mantenimiento' ? 'header-mant-mobile' : ''}`}>
+          {pathname !== '/mantenimiento' && (
+            <button
+              className="header-menu-btn"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label="Abrir menú"
+            >
+              ☰
+            </button>
+          )}
 
           {/* Desktop Title & Date */}
           <div className="header-title desktop-only-header">
@@ -1139,8 +1152,13 @@ export default function DashboardLayout({ children }) {
             </p>
           </div>
 
-          {/* Mobile Logo & Brand (Redesign to match mockup) */}
-          <div className="header-brand-mobile-custom">
+          {/* Mobile Logo & Brand (Crepes & Waffles) */}
+          <div className={`header-brand-mobile-custom ${pathname === '/mantenimiento' ? 'align-left' : ''}`}>
+            <img
+              src="/logo_crepes_waffles.svg"
+              alt="Crepes & Waffles"
+              style={{ height: '18px', width: 'auto', objectFit: 'contain', filter: 'brightness(0) invert(0.95)' }}
+            />
           </div>
 
           <div className="header-actions">
@@ -1654,7 +1672,8 @@ export default function DashboardLayout({ children }) {
           ) : children}
         </main>
 
-        {/* Bottom Navigation Bar for Mobile */}
+        {/* Bottom Navigation Bar for Mobile (Mantenimiento usa su propia barra inferior de 4 opciones) */}
+        {pathname !== '/mantenimiento' && (
         <div className="bottom-nav custom-bottom-nav">
           <Link href="/dashboard" className={`bottom-nav-item ${pathname === '/dashboard' ? 'active-custom' : ''}`}>
             <span className="bottom-nav-icon">
@@ -1733,6 +1752,7 @@ export default function DashboardLayout({ children }) {
             <span className="bottom-nav-label">Más</span>
           </button>
         </div>
+        )}
       </div>
 
       <style jsx global>{`
@@ -1875,6 +1895,12 @@ export default function DashboardLayout({ children }) {
             align-items: center;
             justify-content: center;
             flex: 1;
+          }
+          .header-brand-mobile-custom.align-left {
+            justify-content: flex-start;
+          }
+          .header.header-mant-mobile {
+            height: 56px !important;
           }
           .brand-custom-text {
             color: #FFFFFF;
