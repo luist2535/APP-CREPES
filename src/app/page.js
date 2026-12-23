@@ -262,10 +262,6 @@ function LoginForm() {
         )}
 
       </main>
-
-      <div className="author-signature">
-        Desarrollado por Luis Ahumada
-      </div>
     </div>
   );
 }
