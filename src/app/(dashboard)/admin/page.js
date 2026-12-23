@@ -22,11 +22,27 @@ function AdminContent() {
     const handleSidebarNav = (e) => {
       if (e.detail && e.detail.base === '/admin') {
         setActiveTab(e.detail.tab || 'usuarios');
+        setShowAddForm(false);
+        setShowCargoForm(false);
+        setEditingUser(null);
+        setEditingPdv(null);
       }
     };
     window.addEventListener('crepes-sidebar-nav', handleSidebarNav);
     return () => window.removeEventListener('crepes-sidebar-nav', handleSidebarNav);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeTab) return;
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.get('tab') !== activeTab) {
+      currentUrl.searchParams.set('tab', activeTab);
+      window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}`);
+    }
+    window.dispatchEvent(new CustomEvent('crepes-url-search-sync', {
+      detail: { search: `?tab=${activeTab}` }
+    }));
+  }, [activeTab]);
 
   // Mockup redesign states
   const [activeActionMenuUserId, setActiveActionMenuUserId] = useState(null);
@@ -53,6 +69,12 @@ function AdminContent() {
   const [areas, setAreas] = useState([]);
   const [searchTermUser, setSearchTermUser] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState('all');
+  const [usersPage, setUsersPage] = useState(1);
+  const USERS_PAGE_SIZE = 15;
+
+  useEffect(() => {
+    setUsersPage(1);
+  }, [searchTermUser, selectedRoleFilter]);
   
   // Custom Role Permissions States
   const [rolesPermisosData, setRolesPermisosData] = useState({
@@ -692,6 +714,49 @@ function AdminContent() {
     return matchesSearch && matchesRole;
   });
 
+  const totalUsersPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PAGE_SIZE));
+  const safeUsersPage = Math.min(usersPage, totalUsersPages);
+  const usersStartIdx = (safeUsersPage - 1) * USERS_PAGE_SIZE;
+  const paginatedUsers = filteredUsers.slice(usersStartIdx, usersStartIdx + USERS_PAGE_SIZE);
+
+  const adminSectionMeta = {
+    usuarios: {
+      title: 'Gestión de Usuarios',
+      subtitle: 'Administra cuentas, roles asignados, ciudades de cobertura y estados de acceso en la plataforma.',
+      count: `${filteredUsers.length} usuario${filteredUsers.length === 1 ? '' : 's'}`
+    },
+    cargos: {
+      title: 'Gestión de Cargos',
+      subtitle: 'Crea, edita o duplica cargos organizacionales de la empresa.',
+      count: `${cargosList.length} cargo${cargosList.length === 1 ? '' : 's'}`
+    },
+    roles: {
+      title: 'Matriz de Permisos',
+      subtitle: 'Configura permisos granulares de módulos y acciones por cada cargo.',
+      count: `${roles.length} cargos`
+    },
+    pdvs: {
+      title: 'Gestión de Puntos de Venta (PDVs)',
+      subtitle: 'Administra los establecimientos, direcciones, horarios y ciudades asociadas.',
+      count: `${pdvs.length} PDV${pdvs.length === 1 ? '' : 's'}`
+    },
+    ciudades: {
+      title: 'Gestión de Ciudades',
+      subtitle: 'Administra las ciudades disponibles para asignación de usuarios y puntos de venta.',
+      count: `${ciudades.length} ciudad${ciudades.length === 1 ? '' : 'es'}`
+    },
+    areas: {
+      title: 'Áreas de Inspección',
+      subtitle: 'Configura las áreas funcionales, colores distintivos y flujos operativos.',
+      count: `${areas.length} área${areas.length === 1 ? '' : 's'}`
+    },
+    correo: {
+      title: 'Configuración de Correo (SMTP)',
+      subtitle: 'Administra el servidor de salida, credenciales y notificaciones automáticas por correo.'
+    }
+  };
+  const currentAdminMeta = adminSectionMeta[activeTab] || adminSectionMeta.usuarios;
+
   const getSelectedRoleName = () => {
     if (selectedRoleFilter === 'all') return `Todos (${users.length})`;
     const activeRole = roles.find(r => String(r.id) === selectedRoleFilter);
@@ -703,52 +768,40 @@ function AdminContent() {
     <div className="admin-page-container">
       {error && <div className="card error-card"><div className="card-body">❌ {error}</div></div>}
 
-      {/* Tabs */}
-      <div className="tabs-header">
-        <button className={`tab-btn ${activeTab === 'usuarios' ? 'active' : ''}`} onClick={() => { setActiveTab('usuarios'); handleCloseForm(); setShowCargoForm(false); }}>
-          👤 Gestión Usuarios
-        </button>
-        <button className={`tab-btn ${activeTab === 'cargos' ? 'active' : ''}`} onClick={() => { setActiveTab('cargos'); handleCloseForm(); setShowCargoForm(false); }}>
-          🏢 Gestión de Cargos
-        </button>
-        <button className={`tab-btn ${activeTab === 'roles' ? 'active' : ''}`} onClick={() => { setActiveTab('roles'); handleCloseForm(); setShowCargoForm(false); }}>
-          🛡️ Matriz de Permisos
-        </button>
-        <button className={`tab-btn ${activeTab === 'pdvs' ? 'active' : ''}`} onClick={() => { setActiveTab('pdvs'); handleCloseForm(); setShowCargoForm(false); }}>
-          🏪 Gestión PDVs
-        </button>
-        <button className={`tab-btn ${activeTab === 'ciudades' ? 'active' : ''}`} onClick={() => { setActiveTab('ciudades'); handleCloseForm(); setShowCargoForm(false); }}>
-          📍 Ciudades
-        </button>
-        <button className={`tab-btn ${activeTab === 'areas' ? 'active' : ''}`} onClick={() => { setActiveTab('areas'); handleCloseForm(); setShowCargoForm(false); }}>
-          📂 Áreas de Inspección
-        </button>
-        <button className={`tab-btn ${activeTab === 'correo' ? 'active' : ''}`} onClick={() => { setActiveTab('correo'); handleCloseForm(); setShowCargoForm(false); }}>
-          📧 Configuración de Correo
-        </button>
-      </div>
+      {/* Encabezado limpio de la sección (navegación integrada en el menú lateral) */}
+      <div className="admin-section-banner">
+        <div className="admin-section-banner-text">
+          <div className="admin-section-title-row">
+            <h2 className="admin-section-title">{currentAdminMeta.title}</h2>
+            {currentAdminMeta.count && (
+              <span className="admin-section-count-pill">{currentAdminMeta.count}</span>
+            )}
+          </div>
+          <p className="admin-section-subtitle">{currentAdminMeta.subtitle}</p>
+        </div>
 
-      <div className="admin-actions-row">
-        <h3>
-          {activeTab === 'usuarios' && 'Lista de Usuarios'}
-          {activeTab === 'cargos' && 'Lista y Administración de Cargos de la Empresa'}
-          {activeTab === 'roles' && 'Asignación Granular de Módulos y Acciones por Cargo'}
-          {activeTab === 'pdvs' && 'Lista de Puntos de Venta (PDVs)'}
-          {activeTab === 'ciudades' && 'Lista de Ciudades'}
-          {activeTab === 'areas' && 'Áreas Funcionales'}
-          {activeTab === 'correo' && 'Configuración de Servidor de Correo (SMTP)'}
-        </h3>
         {!showAddForm && !showCargoForm && activeTab !== 'correo' && activeTab !== 'roles' && (
-          <button className="btn btn-primary btn-sm" onClick={() => {
-            if (activeTab === 'cargos') {
-              handleOpenCargoForm('create');
-            } else {
-              setEditingUser(null);
-              setEditingPdv(null);
-              setShowAddForm(true);
-            }
-          }}>
-            + Agregar Nuevo
+          <button
+            type="button"
+            className="admin-primary-add-btn"
+            onClick={() => {
+              if (activeTab === 'cargos') {
+                handleOpenCargoForm('create');
+              } else {
+                setEditingUser(null);
+                setEditingPdv(null);
+                setShowAddForm(true);
+              }
+            }}
+          >
+            <span>+</span>
+            <span>
+              {activeTab === 'usuarios' ? 'Agregar Usuario' :
+               activeTab === 'cargos' ? 'Agregar Cargo' :
+               activeTab === 'pdvs' ? 'Agregar PDV' :
+               activeTab === 'ciudades' ? 'Agregar Ciudad' :
+               activeTab === 'areas' ? 'Agregar Área' : 'Agregar Nuevo'}
+            </span>
           </button>
         )}
       </div>
@@ -766,7 +819,7 @@ function AdminContent() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)', padding: 'var(--spacing-md)', borderBottom: '1px solid var(--color-border-light)', backgroundColor: 'var(--color-bg-primary)' }}>
                       <div className="search-input-wrapper">
                         <span className="search-icon-left">
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B3A2A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                             <circle cx="11" cy="11" r="8" />
                             <line x1="21" y1="21" x2="16.65" y2="16.65" />
                           </svg>
@@ -778,11 +831,6 @@ function AdminContent() {
                           value={searchTermUser}
                           onChange={(e) => setSearchTermUser(e.target.value)}
                         />
-                        <span className="search-chevron-right">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-text-secondary)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="6 9 12 15 18 9" />
-                          </svg>
-                        </span>
                       </div>
 
                       {/* Desktop chips filter */}
@@ -887,8 +935,8 @@ function AdminContent() {
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredUsers.length > 0 ? (
-                            filteredUsers.map((u) => (
+                          {paginatedUsers.length > 0 ? (
+                            paginatedUsers.map((u) => (
                               <tr key={u.id} className={!u.activo ? 'row-inactive' : ''}>
                                 <td className="font-semibold">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1002,8 +1050,8 @@ function AdminContent() {
 
                     {/* Mobile View: Cards */}
                     <div className="mobile-only-cards" style={{ padding: 'var(--spacing-md)' }}>
-                      {filteredUsers.length > 0 ? (
-                        filteredUsers.map((u) => (
+                      {paginatedUsers.length > 0 ? (
+                        paginatedUsers.map((u) => (
                           <div key={u.id} className={`user-mobile-card ${!u.activo ? 'row-inactive' : ''}`}>
                             <div className="user-mobile-card-header">
                               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1122,6 +1170,36 @@ function AdminContent() {
                         </div>
                       )}
                     </div>
+
+                    {/* Paginación de Usuarios */}
+                    {filteredUsers.length > 0 && (
+                      <div className="admin-pagination-bar">
+                        <div className="admin-pagination-info">
+                          Mostrando <strong>{usersStartIdx + 1}</strong>–<strong>{Math.min(usersStartIdx + USERS_PAGE_SIZE, filteredUsers.length)}</strong> de <strong>{filteredUsers.length}</strong> usuarios
+                        </div>
+                        <div className="admin-pagination-controls">
+                          <button
+                            type="button"
+                            className="admin-page-btn"
+                            disabled={safeUsersPage <= 1}
+                            onClick={() => setUsersPage(p => Math.max(1, p - 1))}
+                          >
+                            ← Anterior
+                          </button>
+                          <span className="admin-page-indicator">
+                            Página <strong>{safeUsersPage}</strong> de <strong>{totalUsersPages}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            className="admin-page-btn"
+                            disabled={safeUsersPage >= totalUsersPages}
+                            onClick={() => setUsersPage(p => Math.min(totalUsersPages, p + 1))}
+                          >
+                            Siguiente →
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
                 {activeTab === 'pdvs' && (
@@ -2175,49 +2253,135 @@ function AdminContent() {
         .admin-page-container {
           display: flex;
           flex-direction: column;
-          gap: var(--spacing-lg);
+          gap: 16px;
         }
 
-        .tabs-header {
-          display: flex;
-          background: var(--color-bg-secondary);
-          border-radius: var(--radius-xl);
-          padding: 6px;
-          gap: 4px;
-          overflow-x: auto;
-          scrollbar-width: none;
-        }
-
-        .tabs-header::-webkit-scrollbar {
-          display: none;
-        }
-
-        .tab-btn {
-          flex: 1;
-          background: transparent;
-          border: none;
-          padding: 10px 18px;
-          font-size: 0.85rem;
-          font-weight: 600;
-          color: var(--color-text-secondary);
-          border-radius: var(--radius-lg);
-          cursor: pointer;
-          transition: all 0.2s ease;
-          white-space: nowrap;
+        .admin-section-banner {
           display: flex;
           align-items: center;
-          justify-content: center;
-          gap: 6px;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 14px;
+          padding: 16px 22px;
+          background: linear-gradient(135deg, #FDF8F3 0%, #FAF3EB 100%);
+          border: 1px solid #E8DDD4;
+          border-left: 4px solid #6B3A2A;
+          border-radius: 14px;
+          box-shadow: 0 2px 10px rgba(61, 31, 20, 0.04);
         }
 
-        .tab-btn:hover {
-          color: var(--color-primary-dark);
+        .admin-section-banner-text {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          min-width: 0;
+          flex: 1;
         }
 
-        .tab-btn.active {
-          background: var(--color-primary);
-          color: white;
-          box-shadow: 0 4px 10px rgba(107, 58, 42, 0.2);
+        .admin-section-title-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .admin-section-title {
+          margin: 0;
+          font-size: 1.25rem;
+          font-weight: 800;
+          color: #2C1810;
+          font-family: var(--font-display);
+        }
+
+        .admin-section-count-pill {
+          display: inline-flex;
+          align-items: center;
+          padding: 3px 11px;
+          border-radius: 999px;
+          background: #F3E6D8;
+          color: #6B3A2A;
+          border: 1px solid #E2CEBA;
+          font-size: 0.74rem;
+          font-weight: 800;
+        }
+
+        .admin-section-subtitle {
+          margin: 0;
+          font-size: 0.84rem;
+          color: #6B5B52;
+          line-height: 1.4;
+        }
+
+        .admin-primary-add-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          padding: 10px 18px;
+          border-radius: 10px;
+          background: #6B3A2A;
+          color: #FDF8F3;
+          border: 1px solid #4A2518;
+          font-size: 0.86rem;
+          font-weight: 700;
+          cursor: pointer;
+          box-shadow: 0 3px 10px rgba(61, 31, 20, 0.18);
+          transition: all 0.18s ease;
+          white-space: nowrap;
+        }
+
+        .admin-primary-add-btn:hover {
+          background: #3D1F14;
+          transform: translateY(-1px);
+        }
+
+        .admin-pagination-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+          padding: 14px 20px;
+          background: #FDF8F3;
+          border-top: 1px solid #E8DDD4;
+        }
+
+        .admin-pagination-info {
+          font-size: 0.8rem;
+          color: #6B5B52;
+        }
+
+        .admin-pagination-controls {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+
+        .admin-page-btn {
+          padding: 6px 14px;
+          border-radius: 8px;
+          border: 1px solid #D9C8B8;
+          background: #FFFFFF;
+          color: #3D1F14;
+          font-size: 0.78rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+
+        .admin-page-btn:hover:not(:disabled) {
+          background: #6B3A2A;
+          color: #FDF8F3;
+          border-color: #6B3A2A;
+        }
+
+        .admin-page-btn:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+
+        .admin-page-indicator {
+          font-size: 0.8rem;
+          color: #4A2518;
         }
 
         /* Search input wrapper and custom styles */
