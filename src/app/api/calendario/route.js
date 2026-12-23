@@ -93,10 +93,6 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const rolInt = parseInt(user.rol_id);
-    if (rolInt === 17 || rolInt === 8) {
-      return NextResponse.json({ error: 'No autorizado para programar visitas' }, { status: 403 });
-    }
-
     const body = await request.json();
     const {
       pdv_id, titulo, descripcion, fecha, hora_inicio, hora_fin,
@@ -106,6 +102,16 @@ export async function POST(request) {
       categoria_id,
       notificar_email
     } = body;
+
+    const { SALA_JUNTAS_PDV_ID, pushLocalSlotsToNetlify } = require('@/lib/calendarioSync');
+    const isSalaJuntas = parseInt(pdv_id) === SALA_JUNTAS_PDV_ID || tipo_evento === 'sala_juntas';
+
+    if (!isSalaJuntas && ![1, 5, 13].includes(rolInt)) {
+      return NextResponse.json(
+        { error: 'Solo Calidad o Administración pueden programar Visitas Operativas.' },
+        { status: 403 }
+      );
+    }
 
     if (!pdv_id || !titulo || !fecha || !hora_inicio || !hora_fin || !area_id) {
       return NextResponse.json(
@@ -131,8 +137,6 @@ export async function POST(request) {
 
     const db = getDb();
     const canOverride = OVERRIDE_ROLES.includes(rolInt);
-    const { SALA_JUNTAS_PDV_ID, pushLocalSlotsToNetlify } = require('@/lib/calendarioSync');
-    const isSalaJuntas = parseInt(pdv_id) === SALA_JUNTAS_PDV_ID || tipo_evento === 'sala_juntas';
 
     // Check for schedule conflicts (Sala de Juntas incluye margen de 1 hora después de cada reserva)
     let conflict = null;

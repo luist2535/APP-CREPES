@@ -406,8 +406,13 @@ export default function CalendarioPage() {
     if (storedUser) {
       try {
         const u = JSON.parse(storedUser);
-        setUserRole(parseInt(u.rol_id));
+        const parsedRol = parseInt(u.rol_id);
+        setUserRole(parsedRol);
         if (u.id) setUserId(parseInt(u.id));
+        if (![1, 5, 13].includes(parsedRol)) {
+          setFormTipo('sala_juntas');
+          setFormPdvId('9');
+        }
         
         // Auto-select area based on role
         const mappedArea = getAreaIdFromRol(u.rol_id);
@@ -936,9 +941,20 @@ export default function CalendarioPage() {
                 >
                   {linkCopied ? '✅ Copiado' : '📋 Copiar Link'}
                 </button>
-                {(!showForm && userRole !== 8 && userRole !== 17) && (
-                  <button className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>
-                    + Programar
+                {!showForm && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      if (![1, 5, 13].includes(userRole)) {
+                        setFormTipo('sala_juntas');
+                        setFormPdvId('9');
+                        setFormTipoVisitaId('');
+                        setFormCategoriaId('');
+                      }
+                      setShowForm(true);
+                    }}
+                  >
+                    {[1, 5, 13].includes(userRole) ? '+ Programar' : '+ Reservar Sala'}
                   </button>
                 )}
               </div>
@@ -1067,6 +1083,7 @@ export default function CalendarioPage() {
                 </div>
                 <div className="card-body modal-scrollable-body">
                   
+                  {[1, 5, 13].includes(userRole) && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
                     <button
                       type="button"
@@ -1106,6 +1123,7 @@ export default function CalendarioPage() {
                       🏢 Sala de Juntas
                     </button>
                   </div>
+                  )}
 
                   {submitError && <div className="error-alert">{submitError}</div>}
 
