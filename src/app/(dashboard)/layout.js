@@ -44,6 +44,33 @@ function resolveModuleForRoute(pathname, searchStr = '') {
   return matchedPrefix ? ROUTE_MODULE_MAP[matchedPrefix] : null;
 }
 
+function resolveSidebarCategory(pathname, searchStr = '') {
+  if (!pathname || pathname === '/dashboard') return 'inicio';
+  if (pathname === '/ordenes-compra') {
+    try {
+      const params = new URLSearchParams(searchStr);
+      if (params.get('tab') === 'reportes') return 'reportes';
+    } catch (e) { }
+    return 'compras';
+  }
+  if (pathname.startsWith('/territorial') || pathname.startsWith('/calendario') || pathname.startsWith('/bloqueos') || pathname.startsWith('/visitas') || pathname.startsWith('/solicitudes')) {
+    return 'operacion';
+  }
+  if (pathname.startsWith('/equipos') || pathname.startsWith('/archivos')) {
+    return 'activos';
+  }
+  if (pathname.startsWith('/mantenimiento') || pathname.startsWith('/calidad-bpm')) {
+    return 'calidad';
+  }
+  if (pathname.startsWith('/reportes')) {
+    return 'reportes';
+  }
+  if (pathname.startsWith('/admin') || pathname.startsWith('/auditoria')) {
+    return 'admin';
+  }
+  return 'inicio';
+}
+
 // =============================================
 // CONFIGURACIÓN DE TIMEOUT POR INACTIVIDAD
 // =============================================
@@ -99,6 +126,15 @@ export default function DashboardLayout({ children }) {
   const [currentSearch, setCurrentSearch] = useState('');
   const [activeSidebarItem, setActiveSidebarItem] = useState('');
   const [modoVisitaOpen, setModoVisitaOpen] = useState(false);
+  const [openCategories, setOpenCategories] = useState({
+    inicio: true,
+    operacion: false,
+    activos: false,
+    calidad: false,
+    compras: false,
+    reportes: false,
+    admin: false
+  });
   const [visitasCounts, setVisitasCounts] = useState({ approval: 0, pending: 0 });
   const fileInputRef = useRef(null);
   const router = useRouter();
@@ -109,12 +145,24 @@ export default function DashboardLayout({ children }) {
     if (pathname === '/visitas') {
       setModoVisitaOpen(true);
     }
+    const liveSearch = typeof window !== 'undefined' ? (window.location.search || '') : currentSearch;
+    const activeCat = resolveSidebarCategory(pathname, liveSearch);
+    if (activeCat) {
+      setOpenCategories(prev => (prev[activeCat] ? prev : { ...prev, [activeCat]: true }));
+    }
     if (typeof window !== 'undefined') {
-      setCurrentSearch(window.location.search || '');
+      setCurrentSearch(liveSearch);
       const savedItem = sessionStorage.getItem('crepes_active_sidebar_item');
       if (savedItem) setActiveSidebarItem(savedItem);
     }
   }, [pathname]);
+
+  useEffect(() => {
+    const activeCat = resolveSidebarCategory(pathname, currentSearch);
+    if (activeCat) {
+      setOpenCategories(prev => (prev[activeCat] ? prev : { ...prev, [activeCat]: true }));
+    }
+  }, [pathname, currentSearch]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -848,14 +896,21 @@ export default function DashboardLayout({ children }) {
 
   const sections = [
     {
-      title: null,
+      id: 'inicio',
+      title: 'INICIO',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          <polyline points="9 22 9 12 15 12 15 22" />
+        </svg>
+      ),
       items: [
         {
           name: 'Inicio',
           path: '/dashboard',
           accessPath: '/dashboard',
           icon: (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
               <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
@@ -864,7 +919,14 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'operacion',
       title: 'OPERACIÓN',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+        </svg>
+      ),
       items: [
         {
           name: 'Gestión Territorial',
@@ -927,7 +989,13 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'activos',
       title: 'ACTIVOS Y DOCUMENTOS',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        </svg>
+      ),
       items: [
         {
           name: 'Inventario / Escáner',
@@ -967,7 +1035,14 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'calidad',
       title: 'ÁREAS Y CALIDAD',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="M9 12l2 2 4-4" />
+        </svg>
+      ),
       items: [
         {
           name: 'Mantenimiento MT/ST',
@@ -996,7 +1071,15 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'compras',
       title: 'COMPRAS',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+          <line x1="3" y1="6" x2="21" y2="6" />
+          <path d="M16 10a4 4 0 0 1-8 0" />
+        </svg>
+      ),
       items: [
         {
           name: 'Órdenes de Compra',
@@ -1014,7 +1097,15 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'reportes',
       title: 'REPORTES',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="18" y1="20" x2="18" y2="10" />
+          <line x1="12" y1="20" x2="12" y2="4" />
+          <line x1="6" y1="20" x2="6" y2="14" />
+        </svg>
+      ),
       items: [
         {
           name: 'Reportes por Área',
@@ -1044,7 +1135,14 @@ export default function DashboardLayout({ children }) {
       ]
     },
     {
+      id: 'admin',
       title: 'ADMINISTRACIÓN DEL SISTEMA',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      ),
       items: [
         {
           name: 'Usuarios',
@@ -1169,180 +1267,210 @@ export default function DashboardLayout({ children }) {
           </button>
         </div>
 
-        <nav className="sidebar-nav" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
-          {filteredSections.map((section, sIdx) => (
-            <div key={sIdx} className="sidebar-section" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              {section.title && (
-                <div className="sidebar-section-title" style={{ fontSize: '0.65rem', fontWeight: 'bold', color: 'var(--color-secondary)', letterSpacing: '1px', paddingLeft: 'var(--spacing-md)' }}>
-                  {section.title}
-                </div>
-              )}
-              {section.items.map((item) => {
-                if (item.isCollapsible && Array.isArray(item.children)) {
-                  const isParentRoute = pathname === item.path;
-                  const currentTabParam = isParentRoute
-                    ? (new URLSearchParams(currentSearch).get('tab') || defaultModoVisitaTab)
-                    : null;
-                  const collapsedTotalBadge = item.children.reduce(
-                    (sum, c) => sum + (c.showCounter ? (Number(c.badgeCount) || 0) : 0),
-                    0
-                  );
+        <nav className="sidebar-nav" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          {filteredSections.map((section) => {
+            const isSectionOpen = Boolean(openCategories[section.id]);
+            const activeCategoryId = resolveSidebarCategory(pathname, currentSearch);
+            const isSectionActive = activeCategoryId === section.id;
 
-                  return (
-                    <div key={`${section.title || 'top'}-${item.name}`} className="sidebar-collapsible-group">
-                      <button
-                        type="button"
-                        className={`sidebar-link sidebar-collapsible-btn ${isParentRoute ? 'parent-active' : ''} ${modoVisitaOpen ? 'expanded' : ''}`}
-                        onClick={() => setModoVisitaOpen(prev => !prev)}
-                        aria-expanded={modoVisitaOpen}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 'var(--spacing-md)',
-                          padding: 'var(--spacing-sm) var(--spacing-md)',
-                          borderRadius: 'var(--radius-md)',
-                          color: isParentRoute ? '#FDF8F3' : 'rgba(255,255,255,0.75)',
-                          transition: 'all 0.2s',
-                          width: '100%'
-                        }}
-                      >
-                        <span className="sidebar-link-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', color: 'currentColor' }}>
-                          {item.icon}
-                        </span>
-                        <span className="sidebar-link-text" style={{ flex: 1, textAlign: 'left' }}>{item.name}</span>
-                        {!modoVisitaOpen && collapsedTotalBadge > 0 && (
-                          <span className="sidebar-sublink-badge has-items" title="Pendientes / Tareas">
-                            {collapsedTotalBadge}
-                          </span>
-                        )}
-                        <span
-                          className="sidebar-chevron"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            transform: modoVisitaOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                            transition: 'transform 0.22s ease',
-                            opacity: 0.85
-                          }}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="6 9 12 15 18 9" />
-                          </svg>
-                        </span>
-                      </button>
+            // Contador agregado para la categoría (ej. Modo Visita dentro de Operación)
+            const sectionPendingBadge = section.items.reduce((acc, it) => {
+              if (it.isCollapsible && Array.isArray(it.children)) {
+                return acc + it.children.reduce((s, c) => s + (c.showCounter ? (Number(c.badgeCount) || 0) : 0), 0);
+              }
+              return acc;
+            }, 0);
 
-                      {modoVisitaOpen && (
-                        <div className="sidebar-submenu">
-                          {item.children.map((sub) => {
-                            const isSubActive = isParentRoute && currentTabParam === sub.tab;
-                            return (
-                              <Link
-                                key={sub.path}
-                                href={sub.path}
-                                scroll={false}
-                                className={`sidebar-sublink ${isSubActive ? 'active' : ''}`}
-                                onClick={() => {
-                                  setSidebarOpen(false);
-                                  setActiveSidebarItem(sub.name);
-                                  if (typeof window !== 'undefined') {
-                                    sessionStorage.setItem('crepes_active_sidebar_item', sub.name);
-                                  }
-                                  setCurrentSearch(`?tab=${sub.tab}`);
-                                  if (typeof window !== 'undefined') {
-                                    window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
-                                      detail: { path: sub.path, base: '/visitas', tab: sub.tab, name: sub.name }
-                                    }));
-                                  }
+            return (
+              <div key={section.id} className="sidebar-collapsible-group">
+                <button
+                  type="button"
+                  className={`sidebar-link sidebar-collapsible-btn sidebar-category-btn ${isSectionActive ? 'parent-active' : ''} ${isSectionOpen ? 'expanded' : ''}`}
+                  onClick={() => setOpenCategories(prev => ({ ...prev, [section.id]: !prev[section.id] }))}
+                  aria-expanded={isSectionOpen}
+                >
+                  <span className="sidebar-link-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', color: 'currentColor' }}>
+                    {section.icon}
+                  </span>
+                  <span className="sidebar-link-text sidebar-category-title">{section.title}</span>
+                  {!isSectionOpen && sectionPendingBadge > 0 && (
+                    <span className="sidebar-sublink-badge has-items" title="Tareas o aprobaciones pendientes">
+                      {sectionPendingBadge}
+                    </span>
+                  )}
+                  <span
+                    className="sidebar-chevron"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transform: isSectionOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.22s ease',
+                      opacity: 0.85
+                    }}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </span>
+                </button>
+
+                {isSectionOpen && (
+                  <div className="sidebar-submenu">
+                    {section.items.map((item) => {
+                      if (item.isCollapsible && Array.isArray(item.children)) {
+                        const isParentRoute = pathname === item.path;
+                        const currentTabParam = isParentRoute
+                          ? (new URLSearchParams(currentSearch).get('tab') || defaultModoVisitaTab)
+                          : null;
+                        const collapsedTotalBadge = item.children.reduce(
+                          (sum, c) => sum + (c.showCounter ? (Number(c.badgeCount) || 0) : 0),
+                          0
+                        );
+
+                        return (
+                          <div key={`${section.id}-${item.name}`} className="sidebar-collapsible-group">
+                            <button
+                              type="button"
+                              className={`sidebar-sublink sidebar-collapsible-btn ${isParentRoute ? 'parent-active' : ''} ${modoVisitaOpen ? 'expanded' : ''}`}
+                              onClick={() => setModoVisitaOpen(prev => !prev)}
+                              aria-expanded={modoVisitaOpen}
+                              style={{ width: '100%', border: 'none', background: isParentRoute ? 'rgba(107, 58, 42, 0.45)' : 'transparent', textAlign: 'left', cursor: 'pointer' }}
+                            >
+                              <span className="sidebar-sublink-icon">{item.icon}</span>
+                              <span className="sidebar-sublink-text">{item.name}</span>
+                              {!modoVisitaOpen && collapsedTotalBadge > 0 && (
+                                <span className="sidebar-sublink-badge has-items" title="Pendientes / Tareas">
+                                  {collapsedTotalBadge}
+                                </span>
+                              )}
+                              <span
+                                className="sidebar-chevron"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  transform: modoVisitaOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                  transition: 'transform 0.22s ease',
+                                  opacity: 0.85
                                 }}
                               >
-                                <span className="sidebar-sublink-icon">{sub.icon}</span>
-                                <span className="sidebar-sublink-text">{sub.name}</span>
-                                {sub.showCounter && (
-                                  <span className={`sidebar-sublink-badge ${sub.badgeCount > 0 ? 'has-items' : ''}`}>
-                                    {sub.badgeCount}
-                                  </span>
-                                )}
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="6 9 12 15 18 9" />
+                                </svg>
+                              </span>
+                            </button>
 
-                const [itemBase, itemQuery] = item.path.split('?');
-                const isSameBase = pathname === itemBase;
-                let isActive = false;
-
-                if (isSameBase) {
-                  const currentParams = new URLSearchParams(currentSearch);
-                  const currentTab = currentParams.get('tab');
-                  const itemParams = new URLSearchParams(itemQuery || '');
-                  const itemTab = itemParams.get('tab');
-
-                  let queryMatches = false;
-                  if (itemTab) {
-                    if (itemBase === '/admin' && itemTab === 'usuarios') {
-                      queryMatches = !currentTab || currentTab === 'usuarios';
-                    } else {
-                      queryMatches = currentTab === itemTab;
-                    }
-                  } else {
-                    queryMatches = !currentTab;
-                  }
-
-                  if (queryMatches) {
-                    // Evitar que se iluminen dos ítems con la misma ruta base (ej. Modo Visita vs Calidad, Equipos vs Mantenimiento)
-                    const duplicateItems = filteredSections
-                      .flatMap(s => s.items)
-                      .filter(i => i.path === item.path);
-
-                    if (duplicateItems.length > 1) {
-                      if (activeSidebarItem && duplicateItems.some(i => i.name === activeSidebarItem)) {
-                        isActive = activeSidebarItem === item.name;
-                      } else {
-                        isActive = duplicateItems[0].name === item.name;
+                            {modoVisitaOpen && (
+                              <div className="sidebar-submenu nested">
+                                {item.children.map((sub) => {
+                                  const isSubActive = isParentRoute && currentTabParam === sub.tab;
+                                  return (
+                                    <Link
+                                      key={sub.path}
+                                      href={sub.path}
+                                      scroll={false}
+                                      className={`sidebar-sublink ${isSubActive ? 'active' : ''}`}
+                                      onClick={() => {
+                                        setSidebarOpen(false);
+                                        setActiveSidebarItem(sub.name);
+                                        if (typeof window !== 'undefined') {
+                                          sessionStorage.setItem('crepes_active_sidebar_item', sub.name);
+                                        }
+                                        setCurrentSearch(`?tab=${sub.tab}`);
+                                        if (typeof window !== 'undefined') {
+                                          window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
+                                            detail: { path: sub.path, base: '/visitas', tab: sub.tab, name: sub.name }
+                                          }));
+                                        }
+                                      }}
+                                    >
+                                      <span className="sidebar-sublink-icon">{sub.icon}</span>
+                                      <span className="sidebar-sublink-text">{sub.name}</span>
+                                      {sub.showCounter && (
+                                        <span className={`sidebar-sublink-badge ${sub.badgeCount > 0 ? 'has-items' : ''}`}>
+                                          {sub.badgeCount}
+                                        </span>
+                                      )}
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
                       }
-                    } else {
-                      isActive = true;
-                    }
-                  }
-                }
 
-                return (
-                  <Link
-                    key={`${section.title || 'top'}-${item.name}`}
-                    href={item.path}
-                    scroll={false}
-                    className={`sidebar-link ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      setSidebarOpen(false);
-                      setActiveSidebarItem(item.name);
-                      if (typeof window !== 'undefined') {
-                        sessionStorage.setItem('crepes_active_sidebar_item', item.name);
+                      const [itemBase, itemQuery] = item.path.split('?');
+                      const isSameBase = pathname === itemBase;
+                      let isActive = false;
+
+                      if (isSameBase) {
+                        const currentParams = new URLSearchParams(currentSearch);
+                        const currentTab = currentParams.get('tab');
+                        const itemParams = new URLSearchParams(itemQuery || '');
+                        const itemTab = itemParams.get('tab');
+
+                        let queryMatches = false;
+                        if (itemTab) {
+                          if (itemBase === '/admin' && itemTab === 'usuarios') {
+                            queryMatches = !currentTab || currentTab === 'usuarios';
+                          } else {
+                            queryMatches = currentTab === itemTab;
+                          }
+                        } else {
+                          queryMatches = !currentTab;
+                        }
+
+                        if (queryMatches) {
+                          const duplicateItems = filteredSections
+                            .flatMap(s => s.items)
+                            .filter(i => i.path === item.path);
+
+                          if (duplicateItems.length > 1) {
+                            if (activeSidebarItem && duplicateItems.some(i => i.name === activeSidebarItem)) {
+                              isActive = activeSidebarItem === item.name;
+                            } else {
+                              isActive = duplicateItems[0].name === item.name;
+                            }
+                          } else {
+                            isActive = true;
+                          }
+                        }
                       }
-                      const nextQuery = itemQuery ? `?${itemQuery}` : '';
-                      setCurrentSearch(nextQuery);
-                      if (typeof window !== 'undefined') {
-                        const nextTab = new URLSearchParams(itemQuery || '').get('tab') || null;
-                        window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
-                          detail: { path: item.path, base: itemBase, tab: nextTab, name: item.name }
-                        }));
-                      }
-                    }}
-                    style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-md)', padding: 'var(--spacing-sm) var(--spacing-md)', borderRadius: 'var(--radius-md)', color: isActive ? 'var(--color-text-on-dark)' : 'rgba(255,255,255,0.7)', transition: 'all 0.2s' }}
-                  >
-                    <span className="sidebar-link-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', color: 'currentColor' }}>
-                      {item.icon}
-                    </span>
-                    <span className="sidebar-link-text">{item.name}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+
+                      return (
+                        <Link
+                          key={`${section.id}-${item.name}`}
+                          href={item.path}
+                          scroll={false}
+                          className={`sidebar-sublink ${isActive ? 'active' : ''}`}
+                          onClick={() => {
+                            setSidebarOpen(false);
+                            setActiveSidebarItem(item.name);
+                            if (typeof window !== 'undefined') {
+                              sessionStorage.setItem('crepes_active_sidebar_item', item.name);
+                            }
+                            const nextQuery = itemQuery ? `?${itemQuery}` : '';
+                            setCurrentSearch(nextQuery);
+                            if (typeof window !== 'undefined') {
+                              const nextTab = new URLSearchParams(itemQuery || '').get('tab') || null;
+                              window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
+                                detail: { path: item.path, base: itemBase, tab: nextTab, name: item.name }
+                              }));
+                            }
+                          }}
+                        >
+                          <span className="sidebar-sublink-icon">{item.icon}</span>
+                          <span className="sidebar-sublink-text">{item.name}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="sidebar-footer">
@@ -2124,11 +2252,34 @@ export default function DashboardLayout({ children }) {
           display: none;
         }
 
-        /* Submenú desplegable en sidebar (Modo Visita) */
+        /* Submenús desplegables en sidebar (todas las categorías + Modo Visita) */
         .sidebar-collapsible-group {
           display: flex;
           flex-direction: column;
           gap: 3px;
+        }
+        .sidebar-category-btn {
+          display: flex;
+          align-items: center;
+          gap: 11px;
+          padding: 9px 12px;
+          border-radius: 10px;
+          color: rgba(253, 248, 243, 0.85);
+          border: 1px solid transparent;
+          width: 100%;
+          transition: all 0.18s ease;
+        }
+        .sidebar-category-btn:hover {
+          background: rgba(255, 255, 255, 0.08);
+          color: #FDF8F3;
+        }
+        .sidebar-category-title {
+          flex: 1;
+          text-align: left;
+          font-size: 0.74rem;
+          font-weight: 700;
+          letter-spacing: 0.65px;
+          text-transform: uppercase;
         }
         .sidebar-collapsible-btn.parent-active {
           background: rgba(107, 58, 42, 0.45);
@@ -2139,15 +2290,21 @@ export default function DashboardLayout({ children }) {
         .sidebar-collapsible-btn.expanded:not(.parent-active) {
           background: rgba(255, 255, 255, 0.06);
           color: #FDF8F3 !important;
+          border: 1px solid rgba(255, 255, 255, 0.06);
         }
         .sidebar-submenu {
           display: flex;
           flex-direction: column;
           gap: 3px;
-          margin: 2px 0 6px 22px;
+          margin: 2px 0 6px 18px;
           padding-left: 10px;
           border-left: 1.5px solid rgba(212, 168, 71, 0.38);
           animation: dropDown 0.18s ease-out;
+        }
+        .sidebar-submenu.nested {
+          margin: 2px 0 4px 12px;
+          padding-left: 9px;
+          border-left: 1.5px solid rgba(212, 168, 71, 0.28);
         }
         .sidebar-sublink {
           display: flex;
