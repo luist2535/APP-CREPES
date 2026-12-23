@@ -106,6 +106,20 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Escala de interfaz en computador equivalente a 80% de zoom del navegador.
+   Evita tener que reducir el zoom manualmente. Solo escritorio. */
+@media (min-width: 1024px) {
+  html {
+    zoom: 0.8;
+  }
+  /* Compensa que 100vh se reduce con el zoom para mantener alturas completas */
+  body,
+  .app-layout,
+  .main-content {
+    min-height: 125vh;
+  }
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--color-bg-primary);
