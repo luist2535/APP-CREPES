@@ -103,12 +103,30 @@ export default function DashboardLayout({ children }) {
   const pathname = usePathname();
 
   useEffect(() => {
+    setSidebarOpen(false);
     if (typeof window !== 'undefined') {
       setCurrentSearch(window.location.search || '');
       const savedItem = sessionStorage.getItem('crepes_active_sidebar_item');
       if (savedItem) setActiveSidebarItem(savedItem);
     }
   }, [pathname]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (sidebarOpen && window.innerWidth < 768) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && sidebarOpen) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarOpen]);
 
   useEffect(() => {
     const onUrlSearchSync = (ev) => {
@@ -1008,7 +1026,7 @@ export default function DashboardLayout({ children }) {
             {!logoError ? (
               <img
                 src="/images/logo-crepes-round-brown.png"
-                alt="Logo"
+                alt="Crepes & Waffles"
                 onError={() => setLogoError(true)}
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               />
@@ -1016,10 +1034,19 @@ export default function DashboardLayout({ children }) {
               "🥞"
             )}
           </div>
-          <div className="sidebar-brand">
-            <h2>Crepes en Punto</h2>
-            <p>Panel Operativo</p>
+          <div className="sidebar-brand" style={{ flex: 1, minWidth: 0 }}>
+            <h2>Crepes &amp; Waffles</h2>
+            <p>Crepes en Punto</p>
           </div>
+          <button
+            type="button"
+            className="sidebar-mobile-close"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Cerrar menú lateral"
+            title="Cerrar menú"
+          >
+            ✕
+          </button>
         </div>
 
         <nav className="sidebar-nav" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
@@ -1134,15 +1161,19 @@ export default function DashboardLayout({ children }) {
       <div className="main-content">
         <a href="#main-content" className="skip-link">Saltar al contenido principal</a>
         <header className={`header ${pathname === '/mantenimiento' ? 'header-mant-mobile' : ''}`}>
-          {pathname !== '/mantenimiento' && (
-            <button
-              className="header-menu-btn"
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              aria-label="Abrir menú"
-            >
-              ☰
-            </button>
-          )}
+          <button
+            type="button"
+            className="header-menu-btn"
+            onClick={() => setSidebarOpen((prev) => !prev)}
+            aria-label="Abrir menú general del sistema"
+            aria-expanded={sidebarOpen}
+          >
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
 
           {/* Desktop Title & Date */}
           <div className="header-title desktop-only-header">
@@ -1153,11 +1184,11 @@ export default function DashboardLayout({ children }) {
           </div>
 
           {/* Mobile Logo & Brand (Crepes & Waffles) */}
-          <div className={`header-brand-mobile-custom ${pathname === '/mantenimiento' ? 'align-left' : ''}`}>
+          <div className="header-brand-mobile-custom align-left">
             <img
               src="/logo_crepes_waffles.svg"
               alt="Crepes & Waffles"
-              style={{ height: '18px', width: 'auto', objectFit: 'contain', filter: 'brightness(0) invert(0.95)' }}
+              style={{ height: '17px', width: 'auto', objectFit: 'contain', filter: 'brightness(0) invert(0.95)' }}
             />
           </div>
 
@@ -1875,26 +1906,80 @@ export default function DashboardLayout({ children }) {
         .notif-item { transition: background 0.15s ease; }
         .notif-item:hover { background: #F3EFEA; }
 
-        /* Mobile: custom header redesign */
+        .sidebar-mobile-close {
+          display: none;
+        }
+
+        /* Mobile: custom header redesign & global left drawer */
         @media (max-width: 767px) {
           .desktop-only-header {
             display: none !important;
           }
+          .sidebar-overlay {
+            z-index: 1240 !important;
+            background: rgba(24, 12, 6, 0.58) !important;
+            backdrop-filter: blur(2px);
+          }
+          .sidebar {
+            width: min(292px, 82vw) !important;
+            max-width: 310px;
+            background: linear-gradient(180deg, #3D1F14 0%, #2C160E 100%) !important;
+            z-index: 1250 !important;
+            box-shadow: 12px 0 36px rgba(18, 9, 4, 0.48);
+            padding-bottom: env(safe-area-inset-bottom, 14px);
+            overscroll-behavior: contain;
+            -webkit-overflow-scrolling: touch;
+          }
+          .sidebar-mobile-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-left: auto;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            border: 1px solid rgba(245, 230, 200, 0.22);
+            background: rgba(255, 255, 255, 0.08);
+            color: #FDF8F3;
+            font-size: 1rem;
+            font-weight: 700;
+            cursor: pointer;
+            flex-shrink: 0;
+          }
+          .sidebar-mobile-close:active {
+            background: rgba(255, 255, 255, 0.18);
+          }
+          .sidebar-link {
+            min-height: 42px;
+          }
           .header {
             background-color: #3D2314 !important; /* Dark brown background */
-            padding: 0 16px !important;
+            padding: 0 14px !important;
             justify-content: space-between;
+            gap: 10px !important;
             box-shadow: none !important;
             border-bottom: none !important;
           }
           .header-menu-btn {
-            color: #FFFFFF !important;
+            display: inline-flex !important;
+            align-items: center;
+            justify-content: center;
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.09);
+            border: 1px solid rgba(245, 230, 200, 0.18);
+            color: #FDF8F3 !important;
+            padding: 0 !important;
+            flex-shrink: 0;
+            cursor: pointer;
           }
           .header-brand-mobile-custom {
             display: flex;
             align-items: center;
             justify-content: center;
             flex: 1;
+            min-width: 0;
           }
           .header-brand-mobile-custom.align-left {
             justify-content: flex-start;
