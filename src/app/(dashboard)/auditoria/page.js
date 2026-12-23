@@ -476,8 +476,10 @@ export default function AuditoriaPage() {
     closeModal();
     if (reg.startsWith('ACTA-')) {
       router.push('/equipos/entrega');
-    } else if (reg.startsWith('MT-') || reg.startsWith('ST-') || log.modulo === 'Mantenimiento') {
-      router.push('/mantenimiento');
+    } else if (reg.startsWith('ST-') || log.modulo === 'Sistemas') {
+      router.push(reg.startsWith('ST-') ? `/sistemas?openTicket=${encodeURIComponent(log.registro_afectado)}` : '/sistemas');
+    } else if (reg.startsWith('MT-') || log.modulo === 'Mantenimiento') {
+      router.push(reg.startsWith('MT-') ? `/mantenimiento?openTicket=${encodeURIComponent(log.registro_afectado)}` : '/mantenimiento');
     } else if (reg.startsWith('EQ-') || log.modulo === 'Equipos') {
       router.push(reg && !reg.startsWith('ACTA-') ? `/equipos?id=${encodeURIComponent(log.registro_afectado)}` : '/equipos');
     } else if (reg.startsWith('TK-') || log.modulo === 'Solicitudes') {

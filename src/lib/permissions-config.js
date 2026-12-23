@@ -1,30 +1,31 @@
 // Fuente única de verdad para Roles, Módulos y Acciones Granulares (Cliente + Servidor)
 
 const DEFAULT_ROLE_PERMISSIONS = {
-  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'calidad-bpm', 'plantillas', 'auditoria', 'ordenes_compra'],
-  2: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'calidad-bpm', 'plantillas', 'ordenes_compra'],
-  3: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'plantillas'],
-  4: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas'],
-  5: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'calidad-bpm', 'plantillas'],
-  6: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'reportes', 'archivos', 'plantillas'],
-  7: ['dashboard', 'calendario', 'visitas', 'reportes', 'archivos', 'plantillas'],
-  8: ['dashboard', 'territorial', 'calendario', 'reportes', 'archivos', 'ordenes_compra'],
-  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas', 'auditoria', 'ordenes_compra'],
-  10: ['dashboard', 'calendario', 'visitas', 'archivos'],
-  11: ['dashboard', 'calendario', 'visitas', 'archivos'],
+  1: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'sistemas', 'solicitudes', 'reportes', 'archivos', 'admin', 'actas_entrega', 'calidad-bpm', 'plantillas', 'auditoria', 'ordenes_compra'],
+  2: ['dashboard', 'territorial', 'calendario', 'visitas', 'bloqueos', 'equipos', 'mantenimiento', 'sistemas', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'calidad-bpm', 'plantillas', 'ordenes_compra'],
+  3: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'sistemas', 'reportes', 'archivos', 'plantillas'],
+  4: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'sistemas', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas'],
+  5: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'sistemas', 'reportes', 'archivos', 'calidad-bpm', 'plantillas'],
+  6: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'sistemas', 'reportes', 'archivos', 'plantillas'],
+  7: ['dashboard', 'calendario', 'visitas', 'sistemas', 'reportes', 'archivos', 'plantillas'],
+  8: ['dashboard', 'territorial', 'calendario', 'sistemas', 'reportes', 'archivos', 'ordenes_compra'],
+  9: ['dashboard', 'calendario', 'visitas', 'equipos', 'sistemas', 'mantenimiento', 'solicitudes', 'reportes', 'archivos', 'actas_entrega', 'plantillas', 'auditoria', 'ordenes_compra'],
+  10: ['dashboard', 'calendario', 'visitas', 'sistemas', 'archivos'],
+  11: ['dashboard', 'calendario', 'visitas', 'sistemas', 'archivos'],
   12: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'archivos', 'actas_entrega'],
-  13: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'archivos', 'calidad-bpm', 'plantillas'],
-  14: ['dashboard', 'calendario', 'visitas', 'archivos'],
-  15: ['dashboard', 'calendario', 'visitas', 'archivos'],
-  16: ['dashboard', 'calendario', 'visitas', 'equipos', 'mantenimiento', 'solicitudes', 'archivos', 'actas_entrega'],
-  17: ['dashboard', 'calendario', 'visitas', 'solicitudes', 'archivos']
+  13: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'sistemas', 'archivos', 'calidad-bpm', 'plantillas'],
+  14: ['dashboard', 'calendario', 'visitas', 'sistemas', 'archivos'],
+  15: ['dashboard', 'calendario', 'visitas', 'sistemas', 'archivos'],
+  16: ['dashboard', 'calendario', 'visitas', 'equipos', 'sistemas', 'solicitudes', 'archivos', 'actas_entrega'],
+  17: ['dashboard', 'calendario', 'visitas', 'mantenimiento', 'sistemas', 'solicitudes', 'archivos']
 };
 
 const MODULE_DEFINITIONS = [
   { key: 'dashboard', nombre: 'Dashboard Principal', icon: '📊', desc: 'Vista general de indicadores y estadísticas' },
   { key: 'visitas', nombre: 'Checklists e Inspecciones', icon: '📋', desc: 'Realización y consulta de auditorías y visitas' },
   { key: 'calendario', nombre: 'Calendario y Programación', icon: '📅', desc: 'Cronograma de inspecciones y agendas del equipo' },
-  { key: 'mantenimiento', nombre: 'Tickets y Órdenes de Mantenimiento', icon: '🛠️', desc: 'Gestión de tickets, hojas de vida de equipos, asignación y modo visita' },
+  { key: 'mantenimiento', nombre: 'Mantenimiento Físico y Equipos (MT)', icon: '🛠️', desc: 'Gestión de tickets MT, asignación de técnicos de mantenimiento y novedades locativas' },
+  { key: 'sistemas', nombre: 'Sistemas y Soporte TI (ST)', icon: '💻', desc: 'Gestión de tickets ST, soporte POS/Aloha, redes, servidores, equipos TI y solicitudes de puntos' },
   { key: 'calidad-bpm', nombre: 'Matriz BPM Calidad', icon: '🧪', desc: 'Evaluación semanal BPM por áreas operativas y exportación' },
   { key: 'equipos', nombre: 'Escanear / Hoja de Vida', icon: '📷', desc: 'Escaneo QR de equipos y consulta técnica' },
   { key: 'solicitudes', nombre: 'Solicitudes de Visita', icon: '🎟️', desc: 'Creación y atención de tickets o solicitudes' },
@@ -41,13 +42,22 @@ const MODULE_DEFINITIONS = [
 
 const GRANULAR_MODULE_ACTIONS = {
   mantenimiento: [
-    { key: 'exportar_excel', label: 'Exportar reportes de mantenimiento a Excel' },
-    { key: 'ver_asignados', label: 'Modo Visita: Ver y ejecutar solo los tickets asignados (Técnicos de Mantenimiento)' },
-    { key: 'crear_hallazgo', label: 'Crear nuevos tickets / reportar hallazgos (Sistemas de Calidad)' },
-    { key: 'gestionar_tablero', label: 'Acceso al Tablero general y vista de todos los tickets' },
-    { key: 'asignar_tickets', label: 'Acceso a pestaña Asignación para distribuir y supervisar tickets' },
-    { key: 'ver_indicadores', label: 'Acceso a Indicadores (KPIs) y Alertas de mantenimiento' },
-    { key: 'generar_pdf', label: 'Generar e imprimir reporte PDF del mantenimiento' }
+    { key: 'exportar_excel', label: 'Exportar reportes de mantenimiento (MT) a Excel' },
+    { key: 'ver_asignados', label: 'Ver y ejecutar tickets MT asignados o reportados' },
+    { key: 'crear_hallazgo', label: 'Reportar novedades / solicitar soporte de Mantenimiento (MT)' },
+    { key: 'gestionar_tablero', label: 'Acceso al Tablero general MT y vista de todos los tickets' },
+    { key: 'asignar_tickets', label: 'Crear tickets administrativos MT y asignar técnicos' },
+    { key: 'ver_indicadores', label: 'Acceso a Indicadores (KPIs) de Mantenimiento (MT)' },
+    { key: 'generar_pdf', label: 'Generar e imprimir reporte PDF de Mantenimiento' }
+  ],
+  sistemas: [
+    { key: 'exportar_excel', label: 'Exportar reportes de Sistemas (ST) a Excel' },
+    { key: 'ver_asignados', label: 'Ver y ejecutar tickets ST asignados o reportados' },
+    { key: 'crear_hallazgo', label: 'Reportar novedades / solicitar soporte de Sistemas TI (ST)' },
+    { key: 'gestionar_tablero', label: 'Acceso al Tablero general ST y vista de todos los tickets' },
+    { key: 'asignar_tickets', label: 'Crear tickets administrativos ST y asignar técnicos de Sistemas' },
+    { key: 'ver_indicadores', label: 'Acceso a Indicadores (KPIs) de Sistemas (ST)' },
+    { key: 'generar_pdf', label: 'Generar e imprimir reporte PDF de Sistemas' }
   ],
   archivos: [
     { key: 'ver_fotos', label: 'Ver fotografías' },
@@ -115,14 +125,25 @@ function checkDefaultActionPermission(rolId, modulo, accion) {
 
   if (modulo === 'mantenimiento') {
     if (accion === 'exportar_excel' || accion === 'asignar_tickets') {
-      return [1, 4, 9].includes(rolInt);
+      return [1, 4].includes(rolInt);
     }
     if (accion === 'ver_asignados' || accion === 'crear_hallazgo') {
       return true;
     }
     if (accion === 'gestionar_tablero' || accion === 'ver_indicadores') {
-      if ([12, 16, 5, 13].includes(rolInt)) return false;
+      return [1, 2, 4].includes(rolInt);
+    }
+  }
+
+  if (modulo === 'sistemas') {
+    if (accion === 'exportar_excel' || accion === 'asignar_tickets') {
+      return [1, 9].includes(rolInt);
+    }
+    if (accion === 'ver_asignados' || accion === 'crear_hallazgo') {
       return true;
+    }
+    if (accion === 'gestionar_tablero' || accion === 'ver_indicadores') {
+      return [1, 2, 9].includes(rolInt);
     }
   }
 

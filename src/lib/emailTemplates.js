@@ -6,7 +6,8 @@
 const BASE_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
 function ticketLink(ticketId) {
-  return `${BASE_URL}/mantenimiento?tab=ejecucion&openTicket=${encodeURIComponent(ticketId)}`;
+  const isSt = String(ticketId || '').toUpperCase().startsWith('ST-');
+  return `${BASE_URL}/${isSt ? 'sistemas' : 'mantenimiento'}?openTicket=${encodeURIComponent(ticketId)}`;
 }
 
 function formatDate(dateStr) {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getUserFromRequest, hasPermission } from '@/lib/auth';
+import { prefijosPermitidos } from '@/lib/mantenimientoScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,27 +24,29 @@ export async function GET(request) {
     const results = [];
 
     // 1. Tickets de Sistemas y Mantenimiento (ST- / MT-)
-    if (hasPermission(user, 'mantenimiento', db)) {
+    const allowedPrefs = prefijosPermitidos(user, db);
+    if (allowedPrefs.length > 0) {
       const tickets = db.prepare(`
         SELECT m.id, m.prefijo, m.tipo_mantenimiento, m.estado, m.prioridad, m.descripcion,
                p.nombre as pdv_nombre
         FROM mantenimientos m
         LEFT JOIN pdv p ON m.pdv_id = p.id
-        WHERE (LOWER(m.id) LIKE LOWER(?) OR LOWER(m.descripcion) LIKE LOWER(?) OR LOWER(COALESCE(p.nombre, '')) LIKE LOWER(?))
+        WHERE m.prefijo IN (${allowedPrefs.map(() => '?').join(',')})
+          AND (LOWER(m.id) LIKE LOWER(?) OR LOWER(m.descripcion) LIKE LOWER(?) OR LOWER(COALESCE(p.nombre, '')) LIKE LOWER(?))
         ORDER BY m.fecha_registro DESC
         LIMIT 6
-      `).all(like, like, like);
+      `).all(...allowedPrefs, like, like, like);
 
       for (const t of tickets) {
         results.push({
           id: `tk-${t.id}`,
-          category: t.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+          category: t.prefijo === 'ST' ? 'Sistemas (ST)' : 'Mantenimiento (MT)',
           icon: t.prefijo === 'ST' ? '💻' : '🛠️',
           code: t.id,
           title: (t.descripcion || '').slice(0, 75),
           subtitle: `${t.pdv_nombre || 'General'} · Prioridad ${t.prioridad || 'Media'}`,
           badge: t.estado,
-          link: '/mantenimiento'
+          link: t.prefijo === 'ST' ? `/sistemas?openTicket=${encodeURIComponent(t.id)}` : `/mantenimiento?openTicket=${encodeURIComponent(t.id)}`
         });
       }
     }

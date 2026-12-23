@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
-
-const ROLES_JEFE = [1, 4, 9];
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
+import { moduloDePrefijo, esAdminDeModulo, prefijosPermitidos } from '@/lib/mantenimientoScope';
 
 function getBogotaToday() {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -24,25 +23,36 @@ export async function GET(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'mantenimiento', db)) {
+    const { searchParams } = new URL(request.url);
+    const rawPrefijo = (searchParams.get('prefijo') || '').toUpperCase().trim();
+    const prefijo = rawPrefijo === 'ST' || rawPrefijo === 'MT' ? rawPrefijo : '';
+
+    if (prefijo) {
+      const modKey = moduloDePrefijo(prefijo);
+      if (!hasPermission(user, modKey, db)) {
+        return NextResponse.json({ error: 'No tienes permisos' }, { status: 403 });
+      }
+    } else if (prefijosPermitidos(user, db).length === 0) {
       return NextResponse.json({ error: 'No tienes permisos' }, { status: 403 });
     }
 
-    const { searchParams } = new URL(request.url);
     const fecha_desde = searchParams.get('fecha_desde');
     const fecha_hasta = searchParams.get('fecha_hasta');
     const pdv_id = searchParams.get('pdv_id');
     const tecnico_id = searchParams.get('tecnico_id');
     const origen = searchParams.get('origen');
 
-    const rolInt = parseInt(user.rol_id || 0);
-    const esAdmin =
-      ROLES_JEFE.includes(rolInt) ||
-      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db) ||
-      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
+    const esAdmin = prefijo
+      ? esAdminDeModulo(user, moduloDePrefijo(prefijo), db)
+      : (esAdminDeModulo(user, 'mantenimiento', db) || esAdminDeModulo(user, 'sistemas', db));
 
     let where = 'WHERE 1=1';
     const params = [];
+
+    if (prefijo) {
+      where += ' AND m.prefijo = ?';
+      params.push(prefijo);
+    }
 
     if (!esAdmin) {
       where += ' AND (m.tecnico_id = ? OR m.user_id_registro = ?)';

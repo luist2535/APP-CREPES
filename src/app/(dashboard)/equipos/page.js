@@ -784,14 +784,24 @@ export default function EquiposPage() {
                   <h3>{equipo.nombre}</h3>
                   <p className="equipment-location">📍 {equipo.pdv_nombre} ({equipo.ciudad_nombre})</p>
                 </div>
-                <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   {[1, 4, 9, 12, 16].includes(userRole) && (
                     <button className="btn btn-secondary" onClick={handleOpenEditingForm} style={{ border: '1px solid var(--color-border)', backgroundColor: '#fafafa', color: '#333', cursor: 'pointer', padding: '8px 14px', borderRadius: '6px', fontSize: '0.85rem' }}>
                       ✏️ Editar Ficha
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const destView = [1, 9].includes(userRole) ? 'crear' : 'novedad';
+                      window.location.href = `/sistemas?view=${destView}&equipo_id=${encodeURIComponent(equipo.id)}&pdv_id=${encodeURIComponent(equipo.pdv_id || '')}`;
+                    }}
+                    style={{ cursor: 'pointer', padding: '8px 14px', borderRadius: '6px', border: 'none', backgroundColor: '#5C3322', color: '#FDF8F3', fontWeight: 700, fontSize: '0.85rem' }}
+                  >
+                    💻 Crear Ticket ST
+                  </button>
                   <button className="btn btn-success" onClick={handleCreateMaintenance} style={{ cursor: 'pointer', padding: '8px 14px', borderRadius: '6px', border: 'none', backgroundColor: '#2e7d32', color: '#fff' }}>
-                    🔧 Reportar Mantenimiento
+                    🔧 Registrar en Hoja de Vida
                   </button>
                 </div>
               </div>

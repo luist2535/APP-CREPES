@@ -4944,12 +4944,15 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 {v.origen === 'mantenimiento' ? (
                                   <button
                                     className="btn btn-primary btn-sm"
-                                    style={{ background: v.area_color || '#D97706', border: 'none', color: '#fff', fontWeight: 'bold' }}
+                                    style={{ background: v.area_color || '#6B3A2A', border: 'none', color: '#fff', fontWeight: 'bold' }}
                                     onClick={() => {
-                                      window.location.href = `/mantenimiento?tab=ejecucion&openTicket=${v.id}`;
+                                      const isSt = v.prefijo === 'ST' || String(v.id || '').startsWith('ST-');
+                                      window.location.href = `${isSt ? '/sistemas' : '/mantenimiento'}?openTicket=${encodeURIComponent(v.id)}`;
                                     }}
                                   >
-                                    {v.estado === 'en_progreso' ? '📋 Continuar Visita MT/ST' : '🚀 Iniciar Visita MT/ST'}
+                                    {v.estado === 'en_progreso'
+                                      ? `📋 Continuar ${String(v.id || '').startsWith('ST-') ? 'Ticket ST' : 'Ticket MT'}`
+                                      : `🚀 Abrir ${String(v.id || '').startsWith('ST-') ? 'Ticket ST' : 'Ticket MT'}`}
                                   </button>
                                 ) : (
                                   <>
@@ -5069,10 +5072,13 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                   width: '100%'
                                 }}
                                 onClick={() => {
-                                  window.location.href = `/mantenimiento?tab=ejecucion&openTicket=${v.id}`;
+                                  const isSt = v.prefijo === 'ST' || String(v.id || '').startsWith('ST-');
+                                  window.location.href = `${isSt ? '/sistemas' : '/mantenimiento'}?openTicket=${encodeURIComponent(v.id)}`;
                                 }}
                               >
-                                {v.estado === 'en_progreso' ? '📋 Continuar Visita MT/ST' : '🚀 Iniciar Visita MT/ST'}
+                                {v.estado === 'en_progreso'
+                                  ? `📋 Continuar ${String(v.id || '').startsWith('ST-') ? 'Ticket ST' : 'Ticket MT'}`
+                                  : `🚀 Abrir ${String(v.id || '').startsWith('ST-') ? 'Ticket ST' : 'Ticket MT'}`}
                               </button>
                             ) : (
                               <>

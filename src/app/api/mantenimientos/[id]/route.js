@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
+import { moduloDePrefijo, esAdminDeModulo } from '@/lib/mantenimientoScope';
 import fs from 'fs';
 import path from 'path';
 
-const ROLES_JEFE = [1, 4, 9];
 const ESTADOS_VALIDOS = ['Pendiente', 'Asignado', 'En proceso', 'En espera de repuestos', 'Resuelto', 'Cerrado'];
 
 function getBogotaNow() {
@@ -36,17 +36,18 @@ export async function GET(request, { params }) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'mantenimiento', db)) {
-      return NextResponse.json({ error: 'No tienes permisos para acceder a Mantenimiento' }, { status: 403 });
+    const { id } = await params;
+    const targetMod = moduloDePrefijo(String(id || '').split('-')[0]);
+    if (!hasPermission(user, targetMod, db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a este módulo' }, { status: 403 });
     }
 
-    const { id } = await params;
     const mantenimiento = db.prepare(`
       SELECT m.*,
         ur.nombre as usuario_registro_nombre, ur.email as usuario_registro_email,
         ua.nombre as responsable_asignacion_nombre,
         ut.nombre as tecnico_nombre, ut.email as tecnico_email,
-        e.nombre as equipo_nombre, e.marca as equipo_marca, e.modelo as equipo_modelo,
+        e.nombre as equipo_nombre, e.marca as equipo_marca, e.modelo as equipo_modelo, e.serie as equipo_serie,
         p.nombre as pdv_nombre, c.nombre as ciudad_nombre
       FROM mantenimientos m
       LEFT JOIN users ur ON m.user_id_registro = ur.id
@@ -63,12 +64,11 @@ export async function GET(request, { params }) {
     }
 
     const rolInt = parseInt(user.rol_id || 0);
-    const esAdmin =
-      ROLES_JEFE.includes(rolInt) ||
-      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db) ||
-      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
+    const esAdmin = esAdminDeModulo(user, moduloDePrefijo(mantenimiento.prefijo), db);
+    const dbUserRow = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
+    const samePdv = rolInt === 17 && dbUserRow?.pdv_id && parseInt(mantenimiento.pdv_id) === parseInt(dbUserRow.pdv_id);
 
-    if (!esAdmin && mantenimiento.tecnico_id !== user.id && mantenimiento.user_id_registro !== user.id) {
+    if (!esAdmin && mantenimiento.tecnico_id !== user.id && mantenimiento.user_id_registro !== user.id && !samePdv) {
       return NextResponse.json({ error: 'No tienes permisos para consultar este ticket' }, { status: 403 });
     }
 
@@ -93,19 +93,17 @@ export async function PATCH(request, { params }) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'mantenimiento', db)) {
-      return NextResponse.json({ error: 'No tienes permiso para gestionar tickets de mantenimiento' }, { status: 403 });
-    }
-
     const { id } = await params;
     const actual = db.prepare('SELECT * FROM mantenimientos WHERE id = ?').get(id);
     if (!actual) return NextResponse.json({ error: 'Ticket no encontrado' }, { status: 404 });
 
-    const rolInt = parseInt(user.rol_id || 0);
-    const esAdmin =
-      ROLES_JEFE.includes(rolInt) ||
-      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db) ||
-      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db);
+    const targetMod = moduloDePrefijo(actual.prefijo);
+    const moduloLabel = actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento';
+    if (!hasPermission(user, targetMod, db)) {
+      return NextResponse.json({ error: `No tienes permiso para gestionar tickets de ${moduloLabel}` }, { status: 403 });
+    }
+
+    const esAdmin = esAdminDeModulo(user, targetMod, db);
 
     const contentType = request.headers.get('content-type') || '';
     let body = {};
@@ -201,7 +199,7 @@ export async function PATCH(request, { params }) {
         logAudit({
           user,
           accion: isReasign ? 'Reasignar' : 'Asignar',
-          modulo: 'Mantenimiento',
+          modulo: moduloLabel,
           descripcion: `${isReasign ? 'Reasignó' : 'Asignó'} ticket ${id} a ${tecObj?.nombre || '#' + tecnicoId}`,
           registro_afectado: id,
           datos_antes: { tecnico_id: actual.tecnico_id, estado: actual.estado },
@@ -324,7 +322,7 @@ export async function PATCH(request, { params }) {
         logAudit({
           user,
           accion: 'Editar',
-          modulo: 'Mantenimiento',
+          modulo: moduloLabel,
           descripcion: `Actualizó ticket ${id} de "${actual.estado}" a "${nextEstado}"`,
           registro_afectado: id,
           datos_antes: { estado: actual.estado },

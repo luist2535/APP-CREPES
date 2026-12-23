@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest, hasPermission, hasActionPermission, getUserAssignedCityId } from '@/lib/auth';
+import { getUserFromRequest, hasPermission, getUserAssignedCityId } from '@/lib/auth';
+import { sendNotificationEmail } from '@/lib/email';
+import {
+  moduloDePrefijo,
+  prefijoDeAreaRegistro,
+  esAdminDeModulo,
+  prefijosPermitidos,
+} from '@/lib/mantenimientoScope';
 import fs from 'fs';
 import path from 'path';
-
-const ROLES_JEFE = [1, 4, 9]; // Admin, Jefe/Supervisor Mantenimiento, Jefe Sistemas
 
 function getBogotaNow() {
   const now = new Date();
@@ -29,16 +34,23 @@ function getBogotaNow() {
   return { date, dateTime };
 }
 
-function calcularPrefijo(area_registro) {
-  const areaSistemas = ['sistemas', 'system', 'it', 'tecnologia', 'tecnología'];
-  return areaSistemas.includes((area_registro || '').toLowerCase().trim()) ? 'ST' : 'MT';
-}
-
 function generarId(db, prefijo) {
   const row = db.prepare('SELECT ultimo_numero FROM mantenimientos_correlativos WHERE prefijo = ?').get(prefijo);
   const siguiente = (row ? row.ultimo_numero : 1000) + 1;
   db.prepare('INSERT OR REPLACE INTO mantenimientos_correlativos (prefijo, ultimo_numero) VALUES (?, ?)').run(prefijo, siguiente);
   return `${prefijo}-${siguiente}`;
+}
+
+function resolveEquipoReal(db, rawEquipoId) {
+  if (!rawEquipoId || String(rawEquipoId).trim() === '') return null;
+  const cleanedId = String(rawEquipoId).trim();
+  const equipo = db.prepare(`
+    SELECT id, pdv_id, nombre FROM equipos
+    WHERE LOWER(id) = LOWER(?)
+       OR LOWER(COALESCE(json_extract(datos_tecnicos, '$.sticker'), '')) = LOWER(?)
+       OR LOWER(COALESCE(serie, '')) = LOWER(?)
+  `).get(cleanedId, cleanedId, cleanedId);
+  return equipo || null;
 }
 
 export async function GET(request) {
@@ -47,14 +59,27 @@ export async function GET(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'mantenimiento', db)) {
-      return NextResponse.json({ error: 'No tienes permisos para acceder al módulo de Mantenimiento' }, { status: 403 });
+    const { searchParams } = new URL(request.url);
+    const rawPrefijo = (searchParams.get('prefijo') || '').toUpperCase().trim();
+    const prefijo = rawPrefijo === 'ST' || rawPrefijo === 'MT' ? rawPrefijo : '';
+
+    if (prefijo) {
+      const modKey = moduloDePrefijo(prefijo);
+      if (!hasPermission(user, modKey, db)) {
+        return NextResponse.json(
+          { error: `No tienes permisos para acceder al módulo de ${prefijo === 'ST' ? 'Sistemas (ST)' : 'Mantenimiento (MT)'}` },
+          { status: 403 }
+        );
+      }
+    } else {
+      const allowed = prefijosPermitidos(user, db);
+      if (allowed.length === 0) {
+        return NextResponse.json({ error: 'No tienes permisos para consultar tickets técnicos' }, { status: 403 });
+      }
     }
 
-    const { searchParams } = new URL(request.url);
     const estado = searchParams.get('estado');
     const origen = searchParams.get('origen');
-    const prefijo = searchParams.get('prefijo');
     const tipo = searchParams.get('tipo');
     const pdv_id = searchParams.get('pdv_id');
     const tecnico_id = searchParams.get('tecnico_id');
@@ -69,23 +94,44 @@ export async function GET(request) {
 
     const { date: bogotaToday } = getBogotaNow();
     const rolInt = parseInt(user.rol_id || 0);
-    const esAdmin =
-      ROLES_JEFE.includes(rolInt) ||
-      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db) ||
-      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
+    const targetMod = prefijo ? moduloDePrefijo(prefijo) : (hasPermission(user, 'mantenimiento', db) ? 'mantenimiento' : 'sistemas');
+    const esAdmin = prefijo
+      ? esAdminDeModulo(user, targetMod, db)
+      : (esAdminDeModulo(user, 'mantenimiento', db) || esAdminDeModulo(user, 'sistemas', db));
+
+    const dbUserRow = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
+    const userPdvId = dbUserRow?.pdv_id || null;
 
     let baseWhere = 'WHERE 1=1';
     const baseParams = [];
 
+    if (prefijo) {
+      baseWhere += ' AND m.prefijo = ?';
+      baseParams.push(prefijo);
+    } else {
+      const allowed = prefijosPermitidos(user, db);
+      baseWhere += ` AND m.prefijo IN (${allowed.map(() => '?').join(',')})`;
+      baseParams.push(...allowed);
+    }
+
     const assignedCityId = getUserAssignedCityId(user, db);
-    if (assignedCityId && rolInt !== 1 && !Boolean(user.permisos_adicionales?.['mantenimiento.gestionar_tablero']?.permitido)) {
+    if (
+      assignedCityId &&
+      rolInt !== 1 &&
+      !Boolean(user.permisos_adicionales?.[`${targetMod}.gestionar_tablero`]?.permitido)
+    ) {
       baseWhere += ' AND (p.ciudad_id = ? OR p.ciudad_id IS NULL)';
       baseParams.push(assignedCityId);
     }
 
     if (!esAdmin) {
-      baseWhere += ' AND (m.tecnico_id = ? OR m.user_id_registro = ?)';
-      baseParams.push(user.id, user.id);
+      if (rolInt === 17 && userPdvId) {
+        baseWhere += ' AND (m.user_id_registro = ? OR COALESCE(m.pdv_id, e.pdv_id) = ?)';
+        baseParams.push(user.id, userPdvId);
+      } else {
+        baseWhere += ' AND (m.tecnico_id = ? OR m.user_id_registro = ?)';
+        baseParams.push(user.id, user.id);
+      }
     }
 
     if (misTickets) {
@@ -110,7 +156,6 @@ export async function GET(request) {
       filterWhere += " AND COALESCE(m.origen, 'admin') = ?";
       filterParams.push(origen);
     }
-    if (prefijo) { filterWhere += ' AND m.prefijo = ?'; filterParams.push(prefijo); }
     if (tipo) { filterWhere += ' AND m.tipo_mantenimiento = ?'; filterParams.push(tipo); }
     if (pdv_id) { filterWhere += ' AND COALESCE(m.pdv_id, e.pdv_id) = ?'; filterParams.push(parseInt(pdv_id, 10)); }
     if (tecnico_id) { filterWhere += ' AND m.tecnico_id = ?'; filterParams.push(parseInt(tecnico_id, 10)); }
@@ -123,9 +168,9 @@ export async function GET(request) {
       filterParams.push(bogotaToday);
     }
     if (search) {
-      filterWhere += ' AND (m.id LIKE ? OR m.descripcion LIKE ? OR COALESCE(p.nombre, "") LIKE ? OR COALESCE(m.tipo_problema, "") LIKE ?)';
+      filterWhere += " AND (m.id LIKE ? OR m.descripcion LIKE ? OR COALESCE(p.nombre, '') LIKE ? OR COALESCE(m.tipo_problema, '') LIKE ? OR COALESCE(e.nombre, '') LIKE ? OR COALESCE(m.equipo_id, '') LIKE ?)";
       const s = `%${search.trim()}%`;
-      filterParams.push(s, s, s, s);
+      filterParams.push(s, s, s, s, s, s);
     }
 
     const selectFrom = `
@@ -144,7 +189,7 @@ export async function GET(request) {
         ur.nombre as usuario_registro_nombre,
         ua.nombre as responsable_asignacion_nombre,
         ut.nombre as tecnico_nombre,
-        e.nombre as equipo_nombre, e.pdv_id as equipo_pdv_id,
+        e.nombre as equipo_nombre, e.marca as equipo_marca, e.modelo as equipo_modelo, e.serie as equipo_serie, e.pdv_id as equipo_pdv_id,
         p.id as establecimiento_id, p.nombre as pdv_nombre, c.nombre as ciudad_nombre,
         cat.nombre as categoria_nombre
       ${selectFrom}
@@ -172,13 +217,26 @@ export async function GET(request) {
 
     const novedadesSinAsignar = esAdmin
       ? db.prepare(`
-          SELECT m.*, ur.nombre as usuario_registro_nombre, p.nombre as pdv_nombre, c.nombre as ciudad_nombre
+          SELECT m.*, ur.nombre as usuario_registro_nombre, p.nombre as pdv_nombre, c.nombre as ciudad_nombre,
+                 e.nombre as equipo_nombre, e.marca as equipo_marca, e.modelo as equipo_modelo
           ${selectFrom}
-          WHERE COALESCE(m.origen, 'admin') = 'novedad' AND m.tecnico_id IS NULL AND m.estado = 'Pendiente'
+          ${baseWhere} AND COALESCE(m.origen, 'admin') = 'novedad' AND m.tecnico_id IS NULL AND m.estado = 'Pendiente'
           ORDER BY m.fecha_registro DESC
           LIMIT 25
-        `).all()
+        `).all(...baseParams)
       : [];
+
+    const actWhereParts = [];
+    const actParams = [];
+    if (prefijo) {
+      actWhereParts.push('m.prefijo = ?');
+      actParams.push(prefijo);
+    }
+    if (!esAdmin) {
+      actWhereParts.push('(m.tecnico_id = ? OR m.user_id_registro = ?)');
+      actParams.push(user.id, user.id);
+    }
+    const actWhereSql = actWhereParts.length > 0 ? `WHERE ${actWhereParts.join(' AND ')}` : '';
 
     const actividadReciente = db.prepare(`
       SELECT h.*, u.nombre as user_nombre, m.descripcion as ticket_descripcion, p.nombre as pdv_nombre
@@ -186,26 +244,34 @@ export async function GET(request) {
       LEFT JOIN users u ON h.user_id = u.id
       LEFT JOIN mantenimientos m ON h.mantenimiento_id = m.id
       LEFT JOIN pdv p ON p.id = m.pdv_id
-      ${esAdmin ? '' : 'WHERE (m.tecnico_id = ? OR m.user_id_registro = ?)'}
+      ${actWhereSql}
       ORDER BY h.created_at DESC, h.id DESC
       LIMIT 15
-    `).all(...(esAdmin ? [] : [user.id, user.id]));
+    `).all(...actParams);
 
     const distribucionPdv = esAdmin
       ? db.prepare(`
           SELECT p.id as pdv_id, COALESCE(p.nombre, 'Sin establecimiento') as pdv_nombre,
             COUNT(*) as total,
             SUM(CASE WHEN m.estado NOT IN ('Resuelto','Cerrado','Finalizado','Cancelado') THEN 1 ELSE 0 END) as abiertos
-          FROM mantenimientos m
-          LEFT JOIN equipos e ON m.equipo_id = e.id
-          LEFT JOIN pdv p ON p.id = COALESCE(m.pdv_id, e.pdv_id)
+          ${selectFrom}
+          ${baseWhere}
           GROUP BY COALESCE(p.id, 0), COALESCE(p.nombre, 'Sin establecimiento')
           ORDER BY total DESC
           LIMIT 10
-        `).all()
+        `).all(...baseParams)
       : [];
 
-    // Técnicos registrados con carga de trabajo real
+    // Técnicos filtrados estrictamente por el módulo solicitado (MT vs ST)
+    const techRoles = prefijo === 'ST'
+      ? [1, 9, 16]
+      : prefijo === 'MT'
+      ? [1, 4, 12]
+      : [1, 4, 9, 12, 16];
+
+    const techPrefClause = prefijo ? 'AND m.prefijo = ?' : '';
+    const techParams = prefijo ? [prefijo, ...techRoles] : [...techRoles];
+
     const tecnicos = db.prepare(`
       SELECT u.id, u.nombre, u.email, u.rol_id, r.nombre as rol_nombre,
         COUNT(m.id) as total_asignados,
@@ -215,11 +281,11 @@ export async function GET(request) {
         SUM(CASE WHEN m.estado IN ('Resuelto', 'Finalizado', 'Por Aprobar', 'Cerrado') THEN 1 ELSE 0 END) as resueltos
       FROM users u
       JOIN roles r ON u.rol_id = r.id
-      LEFT JOIN mantenimientos m ON m.tecnico_id = u.id AND m.estado != 'Cancelado'
-      WHERE u.activo = 1 AND u.rol_id IN (1, 4, 9, 12, 16)
+      LEFT JOIN mantenimientos m ON m.tecnico_id = u.id AND m.estado != 'Cancelado' ${techPrefClause}
+      WHERE u.activo = 1 AND u.rol_id IN (${techRoles.map(() => '?').join(',')})
       GROUP BY u.id
       ORDER BY u.rol_id DESC, u.nombre ASC
-    `).all();
+    `).all(...techParams);
 
     const pdvs = db.prepare(`
       SELECT p.id, p.nombre, c.nombre as ciudad_nombre
@@ -231,6 +297,16 @@ export async function GET(request) {
 
     const tecnicosMT = tecnicos.filter((t) => [1, 4, 12].includes(parseInt(t.rol_id)));
     const tecnicosST = tecnicos.filter((t) => [1, 9, 16].includes(parseInt(t.rol_id)));
+
+    const equipos = prefijo === 'ST'
+      ? db.prepare(`
+          SELECT e.id, e.nombre, e.marca, e.modelo, e.serie, e.pdv_id,
+                 COALESCE(json_extract(e.datos_tecnicos, '$.sticker'), '') as sticker
+          FROM equipos e
+          WHERE e.activo = 1
+          ORDER BY e.nombre ASC, e.id ASC
+        `).all()
+      : [];
 
     const categorias = db.prepare(`
       SELECT c.*, p.nombre as padre_nombre
@@ -251,7 +327,9 @@ export async function GET(request) {
         tecnicosMT,
         tecnicosST,
         pdvs,
+        equipos,
         categorias,
+        userPdvId,
       });
     }
 
@@ -265,7 +343,9 @@ export async function GET(request) {
       tecnicosMT,
       tecnicosST,
       pdvs,
+      equipos,
       categorias,
+      userPdvId,
     });
   } catch (error) {
     console.error('GET /api/mantenimientos error:', error);
@@ -279,10 +359,6 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'mantenimiento', db)) {
-      return NextResponse.json({ error: 'No tienes permisos para crear registros en Mantenimiento' }, { status: 403 });
-    }
-
     const contentType = request.headers.get('content-type') || '';
     let body = {};
     let fileUrls = [];
@@ -297,7 +373,7 @@ export async function POST(request) {
         if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
         for (const file of files) {
-          if (file.name && file.size > 0) {
+          if (file && file.name && file.size > 0) {
             const ext = path.extname(file.name) || '.jpg';
             const fileName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
             const filePath = path.join(uploadDir, fileName);
@@ -311,26 +387,44 @@ export async function POST(request) {
       body = await request.json();
     }
 
-    const rolInt = parseInt(user.rol_id || 0);
-    const esAdmin =
-      ROLES_JEFE.includes(rolInt) ||
-      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db) ||
-      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db);
+    const explicitPrefijo = String(body.prefijo || '').toUpperCase().trim();
+    const areaRegistro = explicitPrefijo === 'ST'
+      ? 'Sistemas'
+      : explicitPrefijo === 'MT'
+      ? 'Mantenimiento'
+      : String(body.area_registro || 'Mantenimiento').trim();
+    const prefijo = explicitPrefijo === 'ST' || explicitPrefijo === 'MT'
+      ? explicitPrefijo
+      : prefijoDeAreaRegistro(areaRegistro);
+    const targetMod = moduloDePrefijo(prefijo);
+    const moduloLabel = prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento';
 
+    if (!hasPermission(user, targetMod, db)) {
+      return NextResponse.json(
+        { error: `No tienes permisos para crear tickets en ${moduloLabel} (${prefijo})` },
+        { status: 403 }
+      );
+    }
+
+    const esAdmin = esAdminDeModulo(user, targetMod, db);
     const origen = body.origen === 'novedad' ? 'novedad' : 'admin';
+
     if (origen === 'admin' && !esAdmin) {
       return NextResponse.json(
-        { error: 'Solo el administrador o encargado de mantenimiento puede crear y asignar tickets administrativos. Usa "Reportar Novedad".' },
+        { error: `Solo el encargado de ${moduloLabel} puede crear y asignar tickets administrativos. Usa "Reportar Novedad / Solicitar Soporte".` },
         { status: 403 }
       );
     }
 
     const { date: bogotaDate, dateTime: bogotaDateTime } = getBogotaNow();
-    const pdvIdFinal = body.pdv_id ? parseInt(body.pdv_id, 10) : null;
+    const dbUserRow = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
+    const equipoObj = resolveEquipoReal(db, body.equipo_id);
+    const pdvIdFinal = body.pdv_id
+      ? parseInt(body.pdv_id, 10)
+      : (equipoObj?.pdv_id || dbUserRow?.pdv_id || null);
     const descripcion = String(body.descripcion || '').trim();
 
     if (origen === 'novedad') {
-      // REGLAS OBLIGATORIAS: Solo establecimiento, tipo de problema, descripción y evidencias opcionales.
       const tipoProblema = String(body.tipo_problema || '').trim();
       if (!pdvIdFinal || !tipoProblema || !descripcion) {
         return NextResponse.json(
@@ -339,36 +433,93 @@ export async function POST(request) {
         );
       }
 
-      const prefijo = 'MT';
+      const prioridadNov = ['Baja', 'Media', 'Alta', 'Urgente'].includes(body.prioridad)
+        ? body.prioridad
+        : 'Media';
       const id = generarId(db, prefijo);
       const numero_correlativo = parseInt(id.split('-')[1], 10);
 
       db.prepare(`
         INSERT INTO mantenimientos (
           id, prefijo, numero_correlativo, tipo_mantenimiento, tipo_problema, area_registro,
-          pdv_id, descripcion, fecha_evidencia, fecha_registro, fecha_actualizacion,
+          equipo_id, pdv_id, descripcion, fecha_evidencia, fecha_registro, fecha_actualizacion,
           prioridad, estado, origen, user_id_registro, evidencias
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        id, prefijo, numero_correlativo, 'Correctivo', tipoProblema, 'Mantenimiento',
-        pdvIdFinal, descripcion, bogotaDate, bogotaDateTime, bogotaDateTime,
-        'Media', 'Pendiente', 'novedad', user.id, JSON.stringify(fileUrls)
+        id,
+        prefijo,
+        numero_correlativo,
+        prefijo === 'ST' ? 'Soporte Correctivo' : 'Correctivo',
+        tipoProblema,
+        moduloLabel,
+        equipoObj ? equipoObj.id : null,
+        pdvIdFinal,
+        descripcion,
+        bogotaDate,
+        bogotaDateTime,
+        bogotaDateTime,
+        prioridadNov,
+        'Pendiente',
+        'novedad',
+        user.id,
+        JSON.stringify(fileUrls)
       );
 
       db.prepare(`
         INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_nuevo, detalles_cambio, created_at)
         VALUES (?, ?, 'NOVEDAD', 'Pendiente', ?, ?)
-      `).run(id, user.id, JSON.stringify({ origen: 'novedad', tipo_problema: tipoProblema, pdv_id: pdvIdFinal, evidencias: fileUrls.length }), bogotaDateTime);
+      `).run(
+        id,
+        user.id,
+        JSON.stringify({
+          origen: 'novedad',
+          prefijo,
+          tipo_problema: tipoProblema,
+          equipo_id: equipoObj?.id || null,
+          pdv_id: pdvIdFinal,
+          prioridad: prioridadNov,
+          evidencias: fileUrls.length,
+        }),
+        bogotaDateTime
+      );
+
+      // Notificar por correo al Jefe del área correspondiente (Jefe Sistemas rol 9 / Supervisor Mantenimiento rol 4)
+      try {
+        const pdvInfo = db.prepare('SELECT nombre FROM pdv WHERE id = ?').get(pdvIdFinal);
+        const jefeRolId = prefijo === 'ST' ? 9 : 4;
+        const jefes = db.prepare('SELECT id, nombre, email, recibir_correos FROM users WHERE rol_id = ? AND activo = 1').all(jefeRolId);
+        for (const j of jefes) {
+          if (j.email && j.recibir_correos !== 0) {
+            sendNotificationEmail({
+              to: j.email,
+              subject: `🚨 Nuevo reporte ${id} (${moduloLabel}) — ${pdvInfo?.nombre || 'Establecimiento'}`,
+              html: `
+                <div style="font-family:sans-serif;color:#2C1810;max-width:560px">
+                  <h2 style="color:#3D2314;margin-bottom:8px">🚨 Nuevo Ticket ${id} (${moduloLabel})</h2>
+                  <p>Hola <strong>${j.nombre}</strong>, <strong>${user.nombre || 'un usuario'}</strong> reportó una novedad/solicitud en <strong>${pdvInfo?.nombre || 'PDV'}</strong>:</p>
+                  <div style="background:#FAF6F0;border:1px solid #E5D8CC;border-radius:10px;padding:14px;margin:14px 0">
+                    <p style="margin:4px 0"><strong>🎫 Ticket:</strong> ${id}</p>
+                    <p style="margin:4px 0"><strong>📌 Categoría:</strong> ${tipoProblema}</p>
+                    ${equipoObj ? `<p style="margin:4px 0"><strong>💻 Equipo:</strong> ${equipoObj.id} — ${equipoObj.nombre}</p>` : ''}
+                    <p style="margin:4px 0"><strong>⚡ Prioridad:</strong> ${prioridadNov}</p>
+                    <p style="margin:4px 0"><strong>📝 Descripción:</strong> ${descripcion}</p>
+                  </div>
+                </div>
+              `,
+            }).catch(() => {});
+          }
+        }
+      } catch {}
 
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
           accion: 'Crear',
-          modulo: 'Mantenimiento',
-          descripcion: `Reportó novedad ${id} (${tipoProblema}) en PDV #${pdvIdFinal}`,
+          modulo: moduloLabel,
+          descripcion: `Reportó novedad/soporte ${id} (${tipoProblema}) en PDV #${pdvIdFinal}`,
           registro_afectado: id,
-          datos_despues: { id, origen: 'novedad', tipo_problema: tipoProblema, pdv_id: pdvIdFinal },
+          datos_despues: { id, prefijo, origen: 'novedad', tipo_problema: tipoProblema, equipo_id: equipoObj?.id || null, pdv_id: pdvIdFinal },
           request,
         });
       } catch {}
@@ -376,37 +527,23 @@ export async function POST(request) {
       const nuevo = db.prepare('SELECT * FROM mantenimientos WHERE id = ?').get(id);
       return NextResponse.json({
         mantenimiento: nuevo,
-        message: `Novedad ${id} reportada exitosamente. Quedó pendiente de revisión y asignación.`,
+        message: `Ticket ${id} reportado exitosamente en ${moduloLabel}. Quedó pendiente de revisión y asignación.`,
       }, { status: 201 });
     }
 
-    // ===== CREACIÓN DE TICKET POR ADMINISTRADOR =====
+    // ===== CREACIÓN DE TICKET POR ADMINISTRADOR / JEFE =====
     const tipoMantenimiento = String(body.tipo_mantenimiento || '').trim();
-    const areaRegistro = String(body.area_registro || 'Mantenimiento').trim();
     const prioridad = ['Baja', 'Media', 'Alta', 'Urgente'].includes(body.prioridad) ? body.prioridad : 'Media';
     const tecnicoId = body.tecnico_id ? parseInt(body.tecnico_id, 10) : null;
     const fechaProgramada = body.fecha_programada ? String(body.fecha_programada).trim() : null;
 
     if (!pdvIdFinal || !tipoMantenimiento || !descripcion) {
       return NextResponse.json(
-        { error: 'Establecimiento, tipo de mantenimiento y descripción son obligatorios.' },
+        { error: 'Establecimiento, tipo de servicio y descripción son obligatorios.' },
         { status: 400 }
       );
     }
 
-    let equipo_id_real = null;
-    if (body.equipo_id && String(body.equipo_id).trim() !== '') {
-      const cleanedId = String(body.equipo_id).trim();
-      const equipo = db.prepare(`
-        SELECT id FROM equipos
-        WHERE LOWER(id) = LOWER(?)
-           OR LOWER(json_extract(datos_tecnicos, '$.sticker')) = LOWER(?)
-           OR LOWER(serie) = LOWER(?)
-      `).get(cleanedId, cleanedId, cleanedId);
-      if (equipo) equipo_id_real = equipo.id;
-    }
-
-    const prefijo = calcularPrefijo(areaRegistro);
     const id = generarId(db, prefijo);
     const numero_correlativo = parseInt(id.split('-')[1], 10);
     const estadoInicial = tecnicoId ? 'Asignado' : 'Pendiente';
@@ -419,10 +556,28 @@ export async function POST(request) {
         observaciones, user_id_registro, evidencias
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, prefijo, numero_correlativo, tipoMantenimiento, body.tipo_problema || tipoMantenimiento, areaRegistro,
-      body.area_hallazgo || null, equipo_id_real, pdvIdFinal, descripcion, bogotaDate, bogotaDateTime, bogotaDateTime,
-      prioridad, fechaProgramada, tecnicoId ? user.id : null, tecnicoId, estadoInicial, 'admin',
-      body.observaciones || null, user.id, JSON.stringify(fileUrls)
+      id,
+      prefijo,
+      numero_correlativo,
+      tipoMantenimiento,
+      body.tipo_problema || tipoMantenimiento,
+      moduloLabel,
+      body.area_hallazgo || null,
+      equipoObj ? equipoObj.id : null,
+      pdvIdFinal,
+      descripcion,
+      bogotaDate,
+      bogotaDateTime,
+      bogotaDateTime,
+      prioridad,
+      fechaProgramada,
+      tecnicoId ? user.id : null,
+      tecnicoId,
+      estadoInicial,
+      'admin',
+      body.observaciones || null,
+      user.id,
+      JSON.stringify(fileUrls)
     );
 
     db.prepare(`
@@ -433,7 +588,15 @@ export async function POST(request) {
       user.id,
       tecnicoId ? 'CREACION_Y_ASIGNACION' : 'CREACION',
       estadoInicial,
-      JSON.stringify({ tipo: tipoMantenimiento, prioridad, tecnico_id: tecnicoId, pdv_id: pdvIdFinal, evidencias: fileUrls.length }),
+      JSON.stringify({
+        prefijo,
+        tipo: tipoMantenimiento,
+        prioridad,
+        tecnico_id: tecnicoId,
+        equipo_id: equipoObj?.id || null,
+        pdv_id: pdvIdFinal,
+        evidencias: fileUrls.length,
+      }),
       bogotaDateTime
     );
 
@@ -452,10 +615,10 @@ export async function POST(request) {
       logAudit({
         user,
         accion: 'Crear',
-        modulo: prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
+        modulo: moduloLabel,
         descripcion: `Creó ticket ${id} (${tipoMantenimiento} · ${prioridad}) para PDV #${pdvIdFinal}${tecnicoId ? ` asignado a técnico #${tecnicoId}` : ''}`,
         registro_afectado: id,
-        datos_despues: { id, tipo_mantenimiento: tipoMantenimiento, prioridad, tecnico_id: tecnicoId, pdv_id: pdvIdFinal, estado: estadoInicial },
+        datos_despues: { id, prefijo, tipo_mantenimiento: tipoMantenimiento, prioridad, tecnico_id: tecnicoId, equipo_id: equipoObj?.id || null, pdv_id: pdvIdFinal, estado: estadoInicial },
         request,
       });
     } catch {}

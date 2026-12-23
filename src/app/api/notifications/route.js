@@ -34,7 +34,7 @@ export async function GET(request) {
         // 1. Tickets de Mantenimiento/Sistemas de su PDV
         const mantNotifs = db.prepare(`
           SELECT hm.id, hm.created_at, hm.accion, hm.estado_nuevo, hm.mantenimiento_id,
-                 u.nombre as usuario, p.nombre as pdv_nombre, m.tipo_mantenimiento, m.area_registro
+                 u.nombre as usuario, p.nombre as pdv_nombre, m.tipo_mantenimiento, m.area_registro, m.prefijo
           FROM historial_mantenimientos hm
           JOIN mantenimientos m ON hm.mantenimiento_id = m.id
           LEFT JOIN users u ON hm.user_id = u.id
@@ -48,18 +48,19 @@ export async function GET(request) {
         `).all(pdvId);
 
         mantNotifs.forEach(m => {
+          const isSt = m.prefijo === 'ST' || String(m.mantenimiento_id || '').startsWith('ST-');
           combined.push({
             id: `mant_${m.id}`,
             tipo: 'mantenimiento',
             created_at: m.created_at,
-            titulo: `Ticket ${m.mantenimiento_id} (${m.area_registro || 'Mantenimiento'})`,
+            titulo: `Ticket ${m.mantenimiento_id} (${isSt ? 'Sistemas ST' : 'Mantenimiento MT'})`,
             mensaje: `Pasó a estado ${m.estado_nuevo || m.accion}`,
             usuario: cleanName(m.usuario),
             pdv_nombre: m.pdv_nombre || 'Tu PDV',
             ciudad_nombre: m.mantenimiento_id,
             estado_nombre: m.estado_nuevo || m.accion,
-            estado_color: m.estado_nuevo === 'Finalizado' ? 'green' : m.estado_nuevo === 'Cancelado' ? 'red' : 'yellow',
-            link: '/mantenimiento'
+            estado_color: m.estado_nuevo === 'Finalizado' || m.estado_nuevo === 'Resuelto' ? 'green' : m.estado_nuevo === 'Cancelado' ? 'red' : 'yellow',
+            link: isSt ? `/sistemas?openTicket=${encodeURIComponent(m.mantenimiento_id)}` : `/mantenimiento?openTicket=${encodeURIComponent(m.mantenimiento_id)}`
           });
         });
 
@@ -110,17 +111,26 @@ export async function GET(request) {
         LEFT JOIN pdv p ON p.id = COALESCE(m.pdv_id, e.pdv_id, ur.pdv_id)
       `;
       const mParams = [];
+      const mWhere = [];
+      if (rolId === 4 || rolId === 12) {
+        mWhere.push("m.prefijo = 'MT'");
+      } else if (rolId === 9 || rolId === 16) {
+        mWhere.push("m.prefijo = 'ST'");
+      }
       if (rolId === 12 || rolId === 16) {
-        // Técnicos: solo tickets asignados a ellos o creados por ellos
-        mantQuery += ` WHERE (m.tecnico_id = ? OR m.user_id_registro = ?)`;
+        mWhere.push('(m.tecnico_id = ? OR m.user_id_registro = ?)');
         mParams.push(user.id, user.id);
+      }
+      if (mWhere.length > 0) {
+        mantQuery += ` WHERE ${mWhere.join(' AND ')}`;
       }
       mantQuery += ` ORDER BY hm.id DESC LIMIT 6`;
 
       const mantRows = db.prepare(mantQuery).all(...mParams);
       mantRows.forEach(m => {
+        const isSt = m.prefijo === 'ST' || String(m.mantenimiento_id || '').startsWith('ST-');
         const color =
-          m.estado_nuevo === 'Finalizado' ? 'green'
+          m.estado_nuevo === 'Finalizado' || m.estado_nuevo === 'Resuelto' ? 'green'
           : m.estado_nuevo === 'Por Aprobar' ? 'orange'
           : m.estado_nuevo === 'Cancelado' ? 'red'
           : 'yellow';
@@ -134,7 +144,7 @@ export async function GET(request) {
           ciudad_nombre: `Ticket ${m.mantenimiento_id}`,
           estado_nombre: m.estado_nuevo || m.accion,
           estado_color: color,
-          link: '/mantenimiento'
+          link: isSt ? `/sistemas?openTicket=${encodeURIComponent(m.mantenimiento_id)}` : `/mantenimiento?openTicket=${encodeURIComponent(m.mantenimiento_id)}`
         });
       });
 
