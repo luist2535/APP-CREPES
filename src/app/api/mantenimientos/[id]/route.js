@@ -4,55 +4,30 @@ import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/au
 import fs from 'fs';
 import path from 'path';
 
-// Importar utilidades de email (dynamic import para evitar problemas de build)
-async function getEmailUtils() {
-  const [{ sendNotificationEmail }, {
-    templateAsignacion,
-    templateVencido,
-    templateParaAprobacion,
-    templateAprobado,
-    templateDevuelto
-  }] = await Promise.all([
-    import('@/lib/email'),
-    import('@/lib/emailTemplates')
-  ]);
-  return { sendNotificationEmail, templateAsignacion, templateVencido, templateParaAprobacion, templateAprobado, templateDevuelto };
-}
+const ROLES_JEFE = [1, 4, 9];
+const ESTADOS_VALIDOS = ['Pendiente', 'Asignado', 'En proceso', 'En espera de repuestos', 'Resuelto', 'Cerrado'];
 
-// Verificar si ya se envió notificación para evitar duplicados
-async function yaNotificado(db, mantenimientoId, tipo, destinatarioId) {
-  const row = db.prepare(`
-    SELECT 1 FROM notificaciones_enviadas
-    WHERE mantenimiento_id = ? AND tipo = ? AND destinatario_id = ?
-  `).get(mantenimientoId, tipo, destinatarioId);
-  return !!row;
-}
+function getBogotaNow() {
+  const now = new Date();
+  const dateParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
 
-async function marcarNotificado(db, mantenimientoId, tipo, destinatarioId) {
-  db.prepare(`
-    INSERT OR IGNORE INTO notificaciones_enviadas (mantenimiento_id, tipo, destinatario_id)
-    VALUES (?, ?, ?)
-  `).run(mantenimientoId, tipo, destinatarioId);
-}
-
-// Enviar email si el usuario tiene preferencia activada
-async function notificarSiHabilitado(db, sendNotificationEmail, templateFn, { mantenimientoId, tipo, destinatarioId, email, nombre, ...templateData }) {
-  if (!email) return;
-
-  // Verificar preferencia del usuario
-  const userPref = db.prepare('SELECT recibir_correos FROM users WHERE id = ?').get(destinatarioId);
-  if (!userPref || !userPref.recibir_correos) return;
-
-  // Verificar duplicados
-  if (await yaNotificado(db, mantenimientoId, tipo, destinatarioId)) return;
-
-  try {
-    const html = templateFn(templateData);
-    await sendNotificationEmail({ to: email, subject: templateData.subject, html });
-    await marcarNotificado(db, mantenimientoId, tipo, destinatarioId);
-  } catch (e) {
-    console.error(`Error enviando notificación ${tipo} a ${email}:`, e.message);
+  const map = {};
+  for (const p of dateParts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
   }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  const date = `${map.year}-${map.month}-${map.day}`;
+  const dateTime = `${date} ${hour}:${map.minute}:${map.second}`;
+  return { date, dateTime };
 }
 
 export async function GET(request, { params }) {
@@ -61,8 +36,11 @@ export async function GET(request, { params }) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    const { id } = await params;
+    if (!hasPermission(user, 'mantenimiento', db)) {
+      return NextResponse.json({ error: 'No tienes permisos para acceder a Mantenimiento' }, { status: 403 });
+    }
 
+    const { id } = await params;
     const mantenimiento = db.prepare(`
       SELECT m.*,
         ur.nombre as usuario_registro_nombre, ur.email as usuario_registro_email,
@@ -84,12 +62,22 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: 'Ticket no encontrado' }, { status: 404 });
     }
 
+    const rolInt = parseInt(user.rol_id || 0);
+    const esAdmin =
+      ROLES_JEFE.includes(rolInt) ||
+      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db) ||
+      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
+
+    if (!esAdmin && mantenimiento.tecnico_id !== user.id && mantenimiento.user_id_registro !== user.id) {
+      return NextResponse.json({ error: 'No tienes permisos para consultar este ticket' }, { status: 403 });
+    }
+
     const historial = db.prepare(`
       SELECT h.*, u.nombre as user_nombre
       FROM historial_mantenimientos h
       LEFT JOIN users u ON h.user_id = u.id
       WHERE h.mantenimiento_id = ?
-      ORDER BY h.created_at ASC
+      ORDER BY h.created_at ASC, h.id ASC
     `).all(id);
 
     return NextResponse.json({ mantenimiento, historial });
@@ -105,7 +93,20 @@ export async function PATCH(request, { params }) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
+    if (!hasPermission(user, 'mantenimiento', db)) {
+      return NextResponse.json({ error: 'No tienes permiso para gestionar tickets de mantenimiento' }, { status: 403 });
+    }
+
     const { id } = await params;
+    const actual = db.prepare('SELECT * FROM mantenimientos WHERE id = ?').get(id);
+    if (!actual) return NextResponse.json({ error: 'Ticket no encontrado' }, { status: 404 });
+
+    const rolInt = parseInt(user.rol_id || 0);
+    const esAdmin =
+      ROLES_JEFE.includes(rolInt) ||
+      hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db) ||
+      hasActionPermission(user, 'mantenimiento', 'gestionar_tablero', db);
+
     const contentType = request.headers.get('content-type') || '';
     let body = {};
     let fileUrls = [];
@@ -114,18 +115,17 @@ export async function PATCH(request, { params }) {
       const formData = await request.formData();
       body = Object.fromEntries(formData.entries());
 
-      const files = formData.getAll('evidencias_cierre');
+      const files = [...formData.getAll('evidencias_cierre'), ...formData.getAll('evidencias')];
       if (files && files.length > 0) {
         const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'mantenimientos');
         if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
         for (const file of files) {
-          if (file.name && file.size > 0) {
+          if (file && file.name && file.size > 0) {
             const ext = path.extname(file.name) || '.jpg';
-            const fileName = `cierre-${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
+            const fileName = `seg-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
             const filePath = path.join(uploadDir, fileName);
-            const arrayBuffer = await file.arrayBuffer();
-            const buffer = Buffer.from(arrayBuffer);
+            const buffer = Buffer.from(await file.arrayBuffer());
             fs.writeFileSync(filePath, buffer);
             fileUrls.push(`/uploads/mantenimientos/${fileName}`);
           }
@@ -135,561 +135,210 @@ export async function PATCH(request, { params }) {
       body = await request.json();
     }
 
-    if (!hasPermission(user, 'mantenimiento', db)) {
-      return NextResponse.json({ error: 'No tienes permiso para gestionar órdenes de mantenimiento' }, { status: 403 });
-    }
+    const accion = body.accion;
+    const { dateTime: bogotaDateTime } = getBogotaNow();
 
-    const actual = db.prepare('SELECT * FROM mantenimientos WHERE id = ?').get(id);
-    if (!actual) return NextResponse.json({ error: 'Ticket no encontrado' }, { status: 404 });
-
-    const accion = body.accion; // 'asignar' | 'iniciar' | 'finalizar' | 'cancelar' | 'editar'
-    const canAssignOrApprove = hasActionPermission(user, 'mantenimiento', 'asignar_tickets', db);
-
-    // ===== ASIGNACIÓN (Jefes o roles con permiso asignar_tickets) =====
-    if (accion === 'asignar') {
-      if (!canAssignOrApprove) {
-        return NextResponse.json({ error: 'No tienes permisos para asignar tickets.' }, { status: 403 });
+    // ===== 1. ASIGNAR / REASIGNAR TÉCNICO (SOLO ADMIN / JEFE) =====
+    if (accion === 'asignar' || accion === 'reasignar') {
+      if (!esAdmin) {
+        return NextResponse.json({ error: 'No tienes permisos para asignar o reasignar técnicos.' }, { status: 403 });
       }
-      const { tecnico_id, fecha_programada, prioridad, observaciones_asignacion, checklist_tareas, categoria_id } = body;
-      if (!tecnico_id || !fecha_programada) {
-        return NextResponse.json({ error: 'Técnico y fecha programada son obligatorios para asignar.' }, { status: 400 });
+      const tecnicoId = parseInt(body.tecnico_id, 10);
+      if (!tecnicoId) {
+        return NextResponse.json({ error: 'Debes seleccionar un técnico responsable.' }, { status: 400 });
       }
 
-      const checklistJson = checklist_tareas ? JSON.stringify(checklist_tareas) : '[]';
-      const catId = categoria_id ? parseInt(categoria_id) : null;
+      const nextPrioridad = ['Baja', 'Media', 'Alta', 'Urgente'].includes(body.prioridad)
+        ? body.prioridad
+        : actual.prioridad;
+      const fechaProg = body.fecha_programada ? String(body.fecha_programada).trim() : actual.fecha_programada;
+      const obsAsignacion = body.observaciones_asignacion !== undefined ? String(body.observaciones_asignacion).trim() : actual.observaciones_asignacion;
+      const nextEstado = actual.estado === 'Pendiente' || actual.estado === 'Asignado' ? 'Asignado' : actual.estado;
+      const isReasign = Boolean(actual.tecnico_id && actual.tecnico_id !== tecnicoId);
 
       db.prepare(`
-        UPDATE mantenimientos 
-        SET tecnico_id = ?, fecha_programada = ?, prioridad = ?, observaciones_asignacion = ?, estado = 'Asignado', responsable_asignacion_id = ?, checklist_tareas = ?, categoria_id = COALESCE(?, categoria_id)
+        UPDATE mantenimientos
+        SET tecnico_id = ?,
+            fecha_programada = ?,
+            prioridad = ?,
+            observaciones_asignacion = ?,
+            estado = ?,
+            responsable_asignacion_id = ?,
+            fecha_actualizacion = ?
         WHERE id = ?
-      `).run(tecnico_id, fecha_programada, prioridad || actual.prioridad, observaciones_asignacion || null, user.id, checklistJson, catId, id);
+      `).run(tecnicoId, fechaProg || null, nextPrioridad, obsAsignacion || null, nextEstado, user.id, bogotaDateTime, id);
 
-      // Registrar en historial
+      const tecObj = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(tecnicoId);
       db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio)
-        VALUES (?, ?, 'ASIGNACION', ?, 'Asignado', ?)
-      `).run(id, user.id, actual.estado, JSON.stringify({ tecnico_id, fecha_programada, prioridad, categoria_id: catId, checklist_count: checklist_tareas?.length || 0 }));
+        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        user.id,
+        isReasign ? 'REASIGNACION' : 'ASIGNACION',
+        actual.estado,
+        nextEstado,
+        JSON.stringify({ tecnico_id: tecnicoId, tecnico_nombre: tecObj?.nombre, prioridad: nextPrioridad, fecha_programada: fechaProg || null, observacion: obsAsignacion || null }),
+        bogotaDateTime
+      );
 
-      try {
-        const { logAudit } = require('@/lib/audit');
-        const tecObj = db.prepare('SELECT nombre FROM users WHERE id = ?').get(tecnico_id);
-        logAudit({
-          user,
-          accion: 'Asignar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Asignó el ticket ${id} al técnico ${tecObj?.nombre || '#' + tecnico_id} para el ${fecha_programada}`,
-          registro_afectado: id,
-          datos_antes: {
-            estado: actual.estado,
-            tecnico_id: actual.tecnico_id || null,
-            prioridad: actual.prioridad,
-            fecha_programada: actual.fecha_programada || null,
-            categoria_id: actual.categoria_id || null
-          },
-          datos_despues: {
-            estado: 'Asignado',
-            tecnico_id: parseInt(tecnico_id),
-            prioridad: prioridad || actual.prioridad,
-            fecha_programada,
-            categoria_id: catId || actual.categoria_id || null
-          },
-          request
-        });
-      } catch (e) { }
-
-      // Integración con el Calendario
-      try {
-        // Eliminar evento anterior si es una reasignación
-        db.prepare('DELETE FROM eventos_calendario WHERE titulo = ?').run(`Ticket ${id}`);
-
-        // Encontrar pdv_id (del equipo o del usuario que registró)
-        let pdv_id = null;
-        if (actual.equipo_id) {
-          const eq = db.prepare('SELECT pdv_id FROM equipos WHERE id = ?').get(actual.equipo_id);
-          if (eq) pdv_id = eq.pdv_id;
-        }
-        if (!pdv_id) {
-          const uReg = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(actual.user_id_registro);
-          if (uReg) pdv_id = uReg.pdv_id;
-        }
-
-        if (pdv_id) {
-          const area_id = actual.prefijo === 'ST' ? 7 : 3; // 7: Sistemas, 3: Mantenimiento
-          db.prepare(`
-            INSERT INTO eventos_calendario (
-              pdv_id, user_id, area_id, titulo, descripcion, fecha, hora_inicio, hora_fin, tipo_evento, estado
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
-            pdv_id, tecnico_id, area_id,
-            `Ticket ${id}`,
-            `${actual.tipo_mantenimiento} - ${actual.descripcion}`,
-            fecha_programada, '08:00', '10:00', // Default a mañana
-            'visita', 'programado'
-          );
-        }
-      } catch (calErr) {
-        console.error('Error al crear evento en calendario:', calErr);
-      }
-
-      // --- NOTIFICACIÓN: Ticket asignado (en segundo plano, sin bloquear respuesta) ---
-      (async () => {
+      if (fechaProg && (actual.pdv_id || actual.equipo_id)) {
         try {
-          const { sendNotificationEmail, templateAsignacion } = await getEmailUtils();
-          const tecnico = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(tecnico_id);
-          const jefe = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(user.id);
-          const ticketData = { ...actual, id, tecnico_id, fecha_programada, prioridad: prioridad || actual.prioridad, observaciones_asignacion };
-
-          if (tecnico) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateAsignacion, {
-              mantenimientoId: id,
-              tipo: 'asignacion',
-              destinatarioId: tecnico.id,
-              email: tecnico.email,
-              nombre: tecnico.nombre,
-              subject: `📋 Nuevo ticket asignado: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico.nombre,
-              asignadoPor: user.nombre
-            });
+          db.prepare('DELETE FROM eventos_calendario WHERE titulo = ?').run(`Ticket ${id}`);
+          const pdvId = actual.pdv_id || db.prepare('SELECT pdv_id FROM equipos WHERE id = ?').get(actual.equipo_id)?.pdv_id;
+          if (pdvId) {
+            const area_id = actual.prefijo === 'ST' ? 7 : 3;
+            db.prepare(`
+              INSERT INTO eventos_calendario (pdv_id, user_id, area_id, titulo, descripcion, fecha, hora_inicio, hora_fin, tipo_evento, estado)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(pdvId, tecnicoId, area_id, `Ticket ${id}`, `${actual.tipo_mantenimiento} - ${actual.descripcion}`, fechaProg, '08:00', '10:00', 'visita', 'programado');
           }
-          if (jefe && jefe.id !== tecnico_id) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateAsignacion, {
-              mantenimientoId: id,
-              tipo: 'asignacion_jefe',
-              destinatarioId: jefe.id,
-              email: jefe.email,
-              nombre: jefe.nombre,
-              subject: `📋 Ticket asignado a ${tecnico?.nombre}: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico?.nombre,
-              asignadoPor: user.nombre
-            });
-          }
-        } catch (e) {
-          console.error('Error en notificación de asignación:', e.message);
-        }
-      })();
-
-      return NextResponse.json({ message: 'Ticket asignado exitosamente y evento creado en calendario' });
-    }
-
-    // ===== INICIAR EJECUCIÓN =====
-    if (accion === 'iniciar') {
-      db.prepare(`
-        UPDATE mantenimientos SET estado = 'En proceso', fecha_inicio_ejecucion = CURRENT_TIMESTAMP WHERE id = ?
-      `).run(id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo)
-        VALUES (?, ?, 'INICIO', ?, 'En proceso')
-      `).run(id, user.id, actual.estado);
+        } catch {}
+      }
 
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
-          accion: 'Editar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Inició la ejecución del ticket ${id}`,
+          accion: isReasign ? 'Reasignar' : 'Asignar',
+          modulo: 'Mantenimiento',
+          descripcion: `${isReasign ? 'Reasignó' : 'Asignó'} ticket ${id} a ${tecObj?.nombre || '#' + tecnicoId}`,
           registro_afectado: id,
-          datos_antes: { estado: actual.estado },
-          datos_despues: { estado: 'En proceso' },
-          request
+          datos_antes: { tecnico_id: actual.tecnico_id, estado: actual.estado },
+          datos_despues: { tecnico_id: tecnicoId, estado: nextEstado, prioridad: nextPrioridad },
+          request,
         });
-      } catch (e) { }
+      } catch {}
 
-      return NextResponse.json({ message: `Ticket ${id} iniciado` });
+      return NextResponse.json({
+        message: `Ticket ${id} ${isReasign ? 'reasignado' : 'asignado'} a ${tecObj?.nombre || 'técnico'}`,
+      });
     }
 
-    // ===== FINALIZAR (TÉCNICO ENVÍA A APROBACIÓN) =====
-    if (accion === 'finalizar') {
-      const { solucion_aplicada, observaciones, firma_tecnico, firma_solicitante } = body;
-      let { checklist_completado } = body;
+    // ===== 2. MODIFICAR PRIORIDAD (SOLO ADMIN / JEFE) =====
+    if (accion === 'cambiar_prioridad') {
+      if (!esAdmin) {
+        return NextResponse.json({ error: 'Solo el administrador puede modificar la prioridad.' }, { status: 403 });
+      }
+      const nextPrioridad = ['Baja', 'Media', 'Alta', 'Urgente'].includes(body.prioridad) ? body.prioridad : null;
+      if (!nextPrioridad) {
+        return NextResponse.json({ error: 'Prioridad inválida.' }, { status: 400 });
+      }
+      db.prepare('UPDATE mantenimientos SET prioridad = ?, fecha_actualizacion = ? WHERE id = ?').run(nextPrioridad, bogotaDateTime, id);
+      db.prepare(`
+        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio, created_at)
+        VALUES (?, ?, 'PRIORIDAD', ?, ?, ?, ?)
+      `).run(id, user.id, actual.estado, actual.estado, JSON.stringify({ prioridad_anterior: actual.prioridad, prioridad_nueva: nextPrioridad }), bogotaDateTime);
+      return NextResponse.json({ message: `Prioridad actualizada a ${nextPrioridad}` });
+    }
 
-      if (!solucion_aplicada) {
-        return NextResponse.json({ error: 'La solución aplicada es obligatoria' }, { status: 400 });
+    // ===== 3. CAMBIAR ESTADO / ACTUALIZAR TRABAJO (TÉCNICO ASIGNADO O ADMIN) =====
+    if (accion === 'cambiar_estado' || accion === 'iniciar' || accion === 'finalizar' || accion === 'aprobar') {
+      if (!esAdmin && actual.tecnico_id !== user.id) {
+        return NextResponse.json({ error: 'Solo el técnico asignado o el administrador pueden actualizar este ticket.' }, { status: 403 });
       }
 
-      if (typeof checklist_completado === 'string') {
-        try {
-          checklist_completado = JSON.parse(checklist_completado);
-        } catch (e) {
-          checklist_completado = null;
-        }
+      let nextEstado = body.estado;
+      if (accion === 'iniciar') nextEstado = 'En proceso';
+      if (accion === 'finalizar') nextEstado = 'Resuelto';
+      if (accion === 'aprobar') nextEstado = 'Cerrado';
+
+      if (!ESTADOS_VALIDOS.includes(nextEstado)) {
+        return NextResponse.json({ error: 'Estado inválido.' }, { status: 400 });
       }
 
-      const detallesCambio = { solucion_aplicada };
-
-      // Actualizar checklist si viene
-      if (checklist_completado) {
-        db.prepare('UPDATE mantenimientos SET checklist_tareas = ? WHERE id = ?').run(JSON.stringify(checklist_completado), id);
-        detallesCambio.checklist_actualizado = true;
+      if (!esAdmin && (nextEstado === 'Cerrado' || nextEstado === 'Pendiente' || nextEstado === 'Asignado')) {
+        return NextResponse.json({ error: 'Solo el administrador puede cerrar o reabrir el ticket.' }, { status: 403 });
       }
 
-      // Añadir nuevas evidencias a las existentes
-      let evidenciasFinales = actual.evidencias ? JSON.parse(actual.evidencias) : [];
+      const solucion = body.solucion_aplicada !== undefined ? String(body.solucion_aplicada).trim() : (actual.solucion_aplicada || '');
+      const observacion = body.observaciones !== undefined ? String(body.observaciones).trim() : '';
+
+      if (nextEstado === 'Resuelto' && !solucion) {
+        return NextResponse.json({ error: 'Debes describir la solución aplicada para marcar el ticket como Resuelto.' }, { status: 400 });
+      }
+
+      let evidenciasFinales = [];
+      try {
+        evidenciasFinales = actual.evidencias ? JSON.parse(actual.evidencias) : [];
+      } catch {}
       if (fileUrls.length > 0) {
         evidenciasFinales = [...evidenciasFinales, ...fileUrls];
       }
 
+      const fechaInicio =
+        nextEstado === 'En proceso' && !actual.fecha_inicio_ejecucion
+          ? bogotaDateTime
+          : actual.fecha_inicio_ejecucion;
+      const fechaFin =
+        nextEstado === 'Resuelto' || nextEstado === 'Cerrado'
+          ? (actual.fecha_real_finalizacion || bogotaDateTime)
+          : actual.fecha_real_finalizacion;
+
+      const obsFinal = observacion
+        ? (actual.observaciones ? `${actual.observaciones}\n[${bogotaDateTime} · ${user.nombre}]: ${observacion}` : `[${bogotaDateTime} · ${user.nombre}]: ${observacion}`)
+        : actual.observaciones;
+
       db.prepare(`
         UPDATE mantenimientos
-        SET estado = 'Por Aprobar', 
-            solucion_aplicada = ?, 
-            observaciones = COALESCE(?, observaciones), 
-            firma_tecnico = COALESCE(?, firma_tecnico),
-            firma_solicitante = COALESCE(?, firma_solicitante),
+        SET estado = ?,
+            solucion_aplicada = ?,
+            observaciones = ?,
             evidencias = ?,
-            fecha_real_finalizacion = CURRENT_TIMESTAMP
+            fecha_inicio_ejecucion = ?,
+            fecha_real_finalizacion = ?,
+            fecha_aprobacion = CASE WHEN ? = 'Cerrado' THEN ? ELSE fecha_aprobacion END,
+            fecha_actualizacion = ?
         WHERE id = ?
-      `).run(solucion_aplicada, observaciones || null, firma_tecnico || null, firma_solicitante || null, JSON.stringify(evidenciasFinales), id);
+      `).run(
+        nextEstado,
+        solucion || null,
+        obsFinal || null,
+        JSON.stringify(evidenciasFinales),
+        fechaInicio || null,
+        fechaFin || null,
+        nextEstado,
+        bogotaDateTime,
+        bogotaDateTime,
+        id
+      );
 
       db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio)
-        VALUES (?, ?, 'SOLUCION', ?, 'Por Aprobar', ?)
-      `).run(id, user.id, actual.estado, JSON.stringify(detallesCambio));
+        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio, created_at)
+        VALUES (?, ?, 'CAMBIO_ESTADO', ?, ?, ?, ?)
+      `).run(
+        id,
+        user.id,
+        actual.estado,
+        nextEstado,
+        JSON.stringify({
+          observacion: observacion || null,
+          solucion_aplicada: nextEstado === 'Resuelto' ? solucion : null,
+          nuevas_fotos: fileUrls.length,
+        }),
+        bogotaDateTime
+      );
 
       try {
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
           accion: 'Editar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Finalizó ejecución y envió a aprobación el ticket ${id}`,
+          modulo: 'Mantenimiento',
+          descripcion: `Actualizó ticket ${id} de "${actual.estado}" a "${nextEstado}"`,
           registro_afectado: id,
           datos_antes: { estado: actual.estado },
-          datos_despues: { estado: 'Por Aprobar', solucion_aplicada, evidencias: evidenciasFinales.length },
-          request
+          datos_despues: { estado: nextEstado, solucion_aplicada: solucion || null },
+          request,
         });
-      } catch (e) { }
+      } catch {}
 
-      // --- NOTIFICACIÓN: Ticket enviado a aprobación (Por Aprobar) ---
-      (async () => {
-        try {
-          const { sendNotificationEmail, templateParaAprobacion } = await getEmailUtils();
-          const tecnico = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(actual.tecnico_id);
-          const jefeMantenimiento = db.prepare(`
-            SELECT u.id, u.nombre, u.email FROM users u
-            JOIN roles r ON u.rol_id = r.id
-            WHERE u.activo = 1 AND (r.nombre LIKE '%Jefe%Mantenimiento%' OR u.rol_id = 4)
-          `).get();
-          const creador = db.prepare('SELECT id, nombre, email, rol_id FROM users WHERE id = ?').get(actual.user_id_registro);
-          const ticketData = { ...actual, id, solucion_aplicada: body.solucion_aplicada, fecha_real_finalizacion: new Date().toISOString() };
-
-          if (jefeMantenimiento) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateParaAprobacion, {
-              mantenimientoId: id,
-              tipo: 'aprobacion_pendiente',
-              destinatarioId: jefeMantenimiento.id,
-              email: jefeMantenimiento.email,
-              nombre: jefeMantenimiento.nombre,
-              subject: `🔍 Ticket pendiente de aprobación: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico?.nombre || '—',
-              jefe: jefeMantenimiento.nombre
-            });
-          }
-          if (creador && creador.id !== jefeMantenimiento?.id) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateParaAprobacion, {
-              mantenimientoId: id,
-              tipo: 'aprobacion_pendiente_creador',
-              destinatarioId: creador.id,
-              email: creador.email,
-              nombre: creador.nombre,
-              subject: `🔍 Tu ticket enviado a aprobación: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico?.nombre || '—',
-              jefe: jefeMantenimiento?.nombre || 'Jefe de Mantenimiento'
-            });
-          }
-        } catch (e) {
-          console.error('Error en notificación de aprobación pendiente:', e.message);
-        }
-      })();
-
-      return NextResponse.json({ message: 'Ticket enviado a revisión de Jefe de Mantenimiento (Por Aprobar)' });
-    }
-
-    // ===== APROBAR (JEFE O ROL CON PERMISO DE SUPERVISIÓN) =====
-    if (accion === 'aprobar') {
-      if (!canAssignOrApprove) {
-        return NextResponse.json({ error: 'No tienes permisos para aprobar el cierre de este ticket.' }, { status: 403 });
-      }
-      const { firma_jefe, observaciones_aprobacion } = body;
-      if (!firma_jefe) {
-        return NextResponse.json({ error: 'La firma del Jefe de Mantenimiento es requerida para cerrar la gestión' }, { status: 400 });
-      }
-
-      db.prepare(`
-        UPDATE mantenimientos
-        SET estado = 'Finalizado',
-            firma_jefe = ?,
-            observaciones_aprobacion = COALESCE(?, observaciones_aprobacion),
-            fecha_aprobacion = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(firma_jefe, observaciones_aprobacion || 'Aprobado por el Jefe de Mantenimiento', id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio)
-        VALUES (?, ?, 'APROBACION', ?, 'Finalizado', ?)
-      `).run(id, user.id, actual.estado, JSON.stringify({ firma_jefe: true, observaciones_aprobacion }));
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Aprobar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Aprobó y cerró el ticket ${id}`,
-          registro_afectado: id,
-          datos_antes: { estado: actual.estado },
-          datos_despues: { estado: 'Finalizado', observaciones_aprobacion: observaciones_aprobacion || 'Aprobado' },
-          request
-        });
-      } catch (e) { }
-
-      // --- NOTIFICACIÓN: Ticket aprobado ---
-      (async () => {
-        try {
-          const { sendNotificationEmail, templateAprobado } = await getEmailUtils();
-          const tecnico = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(actual.tecnico_id);
-          const creador = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(actual.user_id_registro);
-          const ticketData = { ...actual, id, estado: 'Finalizado', firma_jefe: true, observaciones_aprobacion: body.observaciones_aprobacion, fecha_aprobacion: new Date().toISOString() };
-
-          if (tecnico) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateAprobado, {
-              mantenimientoId: id,
-              tipo: 'aprobado',
-              destinatarioId: tecnico.id,
-              email: tecnico.email,
-              nombre: tecnico.nombre,
-              subject: `✅ Ticket aprobado y finalizado: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico.nombre,
-              creador: creador?.nombre || '—',
-              aprobadoPor: user.nombre
-            });
-          }
-          if (creador && creador.id !== tecnico?.id) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateAprobado, {
-              mantenimientoId: id,
-              tipo: 'aprobado_creador',
-              destinatarioId: creador.id,
-              email: creador.email,
-              nombre: creador.nombre,
-              subject: `✅ Tu ticket ha sido aprobado: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico?.nombre || '—',
-              creador: creador.nombre,
-              aprobadoPor: user.nombre
-            });
-          }
-        } catch (e) {
-          console.error('Error en notificación de aprobación:', e.message);
-        }
-      })();
-
-      return NextResponse.json({ message: 'Ticket aprobado y finalizado exitosamente' });
-    }
-
-    // ===== DEVOLVER AL TÉCNICO (RECHAZO DE CIERRE) =====
-    if (accion === 'devolver') {
-      if (!canAssignOrApprove) {
-        return NextResponse.json({ error: 'No tienes permisos para devolver tickets al técnico.' }, { status: 403 });
-      }
-      const { motivo_devolucion } = body;
-      if (!motivo_devolucion) {
-        return NextResponse.json({ error: 'Debes indicar el motivo por el cual devuelves el ticket al técnico' }, { status: 400 });
-      }
-
-      db.prepare(`
-        UPDATE mantenimientos
-        SET estado = 'En proceso',
-            observaciones_aprobacion = ?
-        WHERE id = ?
-      `).run(`[DEVUELTO POR JEFE PARA CORRECCIÓN]: ${motivo_devolucion}`, id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio)
-        VALUES (?, ?, 'DEVOLUCION', ?, 'En proceso', ?)
-      `).run(id, user.id, actual.estado, JSON.stringify({ motivo_devolucion }));
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Rechazar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Devolvió el ticket ${id} al técnico: ${(motivo_devolucion || '').slice(0, 80)}`,
-          registro_afectado: id,
-          datos_antes: { estado: actual.estado },
-          datos_despues: { estado: 'En proceso', motivo_devolucion },
-          request
-        });
-      } catch (e) { }
-
-      // --- NOTIFICACIÓN: Ticket devuelto ---
-      (async () => {
-        try {
-          const { sendNotificationEmail, templateDevuelto } = await getEmailUtils();
-          const tecnico = db.prepare('SELECT id, nombre, email FROM users WHERE id = ?').get(actual.tecnico_id);
-          const ticketData = { ...actual, id, estado: 'En proceso', observaciones_aprobacion: body.motivo_devolucion };
-
-          if (tecnico) {
-            await notificarSiHabilitado(db, sendNotificationEmail, templateDevuelto, {
-              mantenimientoId: id,
-              tipo: 'devuelto',
-              destinatarioId: tecnico.id,
-              email: tecnico.email,
-              nombre: tecnico.nombre,
-              subject: `🔄 Ticket devuelto para corrección: ${id}`,
-              ticket: ticketData,
-              tecnico: tecnico.nombre,
-              jefe: user.nombre,
-              motivo: body.motivo_devolucion
-            });
-          }
-        } catch (e) {
-          console.error('Error en notificación de devolución:', e.message);
-        }
-      })();
-
-      return NextResponse.json({ message: 'Ticket devuelto al técnico para continuar su gestión' });
-    }
-
-    // ===== CANCELAR =====
-    if (accion === 'cancelar') {
-      if (!canAssignOrApprove && actual.user_id_registro !== user.id) {
-        return NextResponse.json({ error: 'No tienes permisos para cancelar este ticket.' }, { status: 403 });
-      }
-      const { motivo } = body;
-      db.prepare(`UPDATE mantenimientos SET estado = 'Cancelado', observaciones = COALESCE(?, observaciones) WHERE id = ?`).run(motivo || null, id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, estado_anterior, estado_nuevo, detalles_cambio)
-        VALUES (?, ?, 'CANCELACION', ?, 'Cancelado', ?)
-      `).run(id, user.id, actual.estado, JSON.stringify({ motivo }));
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Eliminar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Canceló el ticket ${id}: ${(motivo || 'Sin motivo').slice(0, 80)}`,
-          registro_afectado: id,
-          datos_antes: { estado: actual.estado },
-          datos_despues: { estado: 'Cancelado', motivo: motivo || 'Sin motivo' },
-          request
-        });
-      } catch (e) { }
-
-      return NextResponse.json({ message: `Ticket ${id} cancelado` });
-    }
-
-    // ===== ADJUNTAR EVIDENCIAS =====
-    if (accion === 'evidencia') {
-      const { evidencias } = body;
-      db.prepare(`UPDATE mantenimientos SET evidencias = ? WHERE id = ?`).run(JSON.stringify(evidencias), id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, detalles_cambio)
-        VALUES (?, ?, 'EVIDENCIA', ?)
-      `).run(id, user.id, JSON.stringify({ count: evidencias.length }));
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Subir Foto',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Actualizó evidencias fotográficas del ticket ${id} (${evidencias.length} archivo(s))`,
-          registro_afectado: id,
-          request
-        });
-      } catch (e) { }
-
-      return NextResponse.json({ message: 'Evidencias actualizadas' });
-    }
-
-    // ===== EDITAR CAMPOS GENERALES =====
-    if (accion === 'editar') {
-      const { descripcion, area_hallazgo, prioridad, observaciones } = body;
-      const antes = { descripcion: actual.descripcion, area_hallazgo: actual.area_hallazgo, prioridad: actual.prioridad, observaciones: actual.observaciones };
-
-      db.prepare(`
-        UPDATE mantenimientos SET
-          descripcion = COALESCE(?, descripcion),
-          area_hallazgo = COALESCE(?, area_hallazgo),
-          prioridad = COALESCE(?, prioridad),
-          observaciones = COALESCE(?, observaciones)
-        WHERE id = ?
-      `).run(descripcion || null, area_hallazgo || null, prioridad || null, observaciones || null, id);
-
-      db.prepare(`
-        INSERT INTO historial_mantenimientos (mantenimiento_id, user_id, accion, detalles_cambio)
-        VALUES (?, ?, 'MODIFICACION', ?)
-      `).run(id, user.id, JSON.stringify({ antes, despues: body }));
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Editar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Editó información general del ticket ${id}`,
-          registro_afectado: id,
-          datos_antes: antes,
-          datos_despues: {
-            descripcion: descripcion ?? actual.descripcion,
-            area_hallazgo: area_hallazgo ?? actual.area_hallazgo,
-            prioridad: prioridad ?? actual.prioridad,
-            observaciones: observaciones ?? actual.observaciones
-          },
-          request
-        });
-      } catch (e) { }
-
-      return NextResponse.json({ message: 'Ticket actualizado' });
-    }
-
-    // ===== GUARDAR AVANCE (CHECKLIST / SOLUCION TEMPORAL / FOTOS) =====
-    if (accion === 'guardar_avance') {
-      const { solucion_aplicada, observaciones, checklist_completado } = body;
-      if (checklist_completado) {
-        db.prepare('UPDATE mantenimientos SET checklist_tareas = ? WHERE id = ?').run(
-          typeof checklist_completado === 'string' ? checklist_completado : JSON.stringify(checklist_completado),
-          id
-        );
-      }
-      if (solucion_aplicada !== undefined || observaciones !== undefined) {
-        db.prepare('UPDATE mantenimientos SET solucion_aplicada = COALESCE(?, solucion_aplicada), observaciones = COALESCE(?, observaciones) WHERE id = ?').run(solucion_aplicada || null, observaciones || null, id);
-      }
-      if (fileUrls.length > 0) {
-        let evidenciasActuales = actual.evidencias ? JSON.parse(actual.evidencias) : [];
-        evidenciasActuales = [...evidenciasActuales, ...fileUrls];
-        db.prepare('UPDATE mantenimientos SET evidencias = ? WHERE id = ?').run(JSON.stringify(evidenciasActuales), id);
-      }
-
-      try {
-        const { logAudit } = require('@/lib/audit');
-        logAudit({
-          user,
-          accion: 'Editar',
-          modulo: actual.prefijo === 'ST' ? 'Sistemas' : 'Mantenimiento',
-          descripcion: `Guardó avance parcial de ejecución en el ticket ${id}${fileUrls.length > 0 ? ` (+${fileUrls.length} foto(s))` : ''}`,
-          registro_afectado: id,
-          datos_despues: { solucion_aplicada: solucion_aplicada || null, observaciones: observaciones || null, nuevas_evidencias: fileUrls.length },
-          request
-        });
-      } catch (e) { }
-
-      return NextResponse.json({ message: 'Avance del trabajo guardado correctamente' });
+      return NextResponse.json({ message: `Ticket ${id} actualizado a "${nextEstado}"` });
     }
 
     return NextResponse.json({ error: 'Acción no reconocida' }, { status: 400 });
   } catch (error) {
     console.error('PATCH /api/mantenimientos/[id] error:', error);
-    return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
+    return NextResponse.json({ error: 'Error del servidor: ' + error.message }, { status: 500 });
   }
 }

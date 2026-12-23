@@ -71,6 +71,10 @@ function getDb() {
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN fecha_aprobacion DATETIME'); } catch (e) {}
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN pdv_id INTEGER'); } catch (e) {}
     try { db.exec('ALTER TABLE mantenimientos ADD COLUMN categoria_id INTEGER'); } catch (e) {}
+    try { db.exec("ALTER TABLE mantenimientos ADD COLUMN origen TEXT DEFAULT 'admin'"); } catch (e) {}
+    try { db.exec('ALTER TABLE mantenimientos ADD COLUMN tipo_problema TEXT'); } catch (e) {}
+    try { db.exec('ALTER TABLE mantenimientos ADD COLUMN fecha_actualizacion DATETIME'); } catch (e) {}
+    try { db.exec('CREATE INDEX IF NOT EXISTS idx_mant_origen ON mantenimientos(origen)'); } catch (e) {}
     try { db.exec('ALTER TABLE solicitudes_visita ADD COLUMN mantenimiento_id TEXT'); } catch (e) {}
     try { db.exec('ALTER TABLE archivos_repositorio ADD COLUMN tipo_documento TEXT'); } catch (e) {}
     try { db.exec("UPDATE users SET nombre = TRIM(REPLACE(nombre, '|', '')) WHERE nombre LIKE '%|%'"); } catch (e) {}
