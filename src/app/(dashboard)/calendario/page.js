@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { generateSalaReservaFlyer, copyFlyerPngToClipboard } from '@/lib/salaFlyerGenerator';
+import { checkClientActionPermission } from '@/lib/permissions-config';
 
 function SearchableCategorySelect({ categories, selectedId, onChange, areaId }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -17,7 +18,15 @@ function SearchableCategorySelect({ categories, selectedId, onChange, areaId }) 
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
+
+  return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
   // Reset drill-down level when area changes
@@ -72,6 +81,14 @@ function SearchableCategorySelect({ categories, selectedId, onChange, areaId }) 
         hasChildren: filtered.some(child => child.padre_id === c.id)
       }));
   }
+
+  const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
 
   return (
     <div className="searchable-select-container" ref={containerRef} style={{ position: 'relative' }}>
@@ -291,6 +308,7 @@ export default function CalendarioPage() {
   const [submitSuccess, setSubmitSuccess] = useState('');
   
   // User info
+  const [currentUser, setCurrentUser] = useState(null);
   const [userRole, setUserRole] = useState(null);
   const [userId, setUserId] = useState(null);
   const [formSalaEmail, setFormSalaEmail] = useState(() => {
@@ -407,9 +425,11 @@ export default function CalendarioPage() {
       try {
         const u = JSON.parse(storedUser);
         const parsedRol = parseInt(u.rol_id);
+        setCurrentUser(u);
         setUserRole(parsedRol);
         if (u.id) setUserId(parseInt(u.id));
-        if (![1, 5, 13].includes(parsedRol)) {
+        const puedeVisita = checkClientActionPermission(u, 'calendario', 'programar_visita');
+        if (!puedeVisita) {
           setFormTipo('sala_juntas');
           setFormPdvId('9');
         }
@@ -733,7 +753,15 @@ export default function CalendarioPage() {
   const isAreaLocked = userRole !== 1 && userRole !== 2;
 
   if (loading) {
-    return (
+    const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
+
+  return (
       <div className="loader-container">
         <div className="spinner"></div>
         <p>Cargando calendario...</p>
@@ -745,6 +773,14 @@ export default function CalendarioPage() {
       </div>
     );
   }
+
+  const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
 
   return (
     <div className="calendario-page-container">
@@ -883,7 +919,15 @@ export default function CalendarioPage() {
                   const isSelected = selectedDateStr === cellDateStr;
                   const isToday = new Date().toISOString().split('T')[0] === cellDateStr;
 
-                  return (
+                  const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
+
+  return (
                     <button
                       key={`day-${dayNum}`}
                       className={`calendar-day-btn ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
@@ -941,20 +985,22 @@ export default function CalendarioPage() {
                 >
                   {linkCopied ? '✅ Copiado' : '📋 Copiar Link'}
                 </button>
-                {!showForm && (
+                {!showForm && canOpenScheduleModal && (
                   <button
                     className="btn btn-primary btn-sm"
                     onClick={() => {
-                      if (![1, 5, 13].includes(userRole)) {
+                      if (!canProgramarVisita) {
                         setFormTipo('sala_juntas');
                         setFormPdvId('9');
                         setFormTipoVisitaId('');
                         setFormCategoriaId('');
+                      } else if (!canReservarSala) {
+                        setFormTipo('visita');
                       }
                       setShowForm(true);
                     }}
                   >
-                    {[1, 5, 13].includes(userRole) ? '+ Programar' : '+ Reservar Sala'}
+                    {canProgramarVisita ? '+ Programar' : '+ Reservar Sala'}
                   </button>
                 )}
               </div>
@@ -969,7 +1015,15 @@ export default function CalendarioPage() {
                     const isCompleted = ev.estado === 'completado';
                     const userCanFill = canUserCompleteVisit(ev);
                     
-                    return (
+                    const canProgramarVisita = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'programar_visita')
+    : [1, 5, 13].includes(userRole);
+  const canReservarSala = currentUser
+    ? checkClientActionPermission(currentUser, 'calendario', 'reservar_sala')
+    : true;
+  const canOpenScheduleModal = canProgramarVisita || canReservarSala;
+
+  return (
                       <div key={ev.id} className="event-item-card">
                         <div className="event-header-row">
                           <span className="event-time-badge">
@@ -1083,7 +1137,7 @@ export default function CalendarioPage() {
                 </div>
                 <div className="card-body modal-scrollable-body">
                   
-                  {[1, 5, 13].includes(userRole) && (
+                  {canProgramarVisita && canReservarSala && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
                     <button
                       type="button"

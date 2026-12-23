@@ -126,6 +126,16 @@ function checkDefaultActionPermission(rolId, modulo, accion) {
     }
   }
 
+  if (modulo === 'calendario') {
+    if (accion === 'programar_visita') {
+      return [1, 5, 13].includes(rolInt);
+    }
+    if (accion === 'cancelar_eventos') {
+      return [1, 2, 3, 4, 5, 6, 7, 9].includes(rolInt);
+    }
+    return true;
+  }
+
   if (modulo === 'solicitudes' && accion === 'eliminar') {
     return [1, 2].includes(rolInt);
   }

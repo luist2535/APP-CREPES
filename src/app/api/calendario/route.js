@@ -85,7 +85,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { sendNotificationEmail } = require('@/lib/email');
 
@@ -93,6 +93,7 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const rolInt = parseInt(user.rol_id);
+    const db = getDb();
     const body = await request.json();
     const {
       pdv_id, titulo, descripcion, fecha, hora_inicio, hora_fin,
@@ -106,9 +107,16 @@ export async function POST(request) {
     const { SALA_JUNTAS_PDV_ID, pushLocalSlotsToNetlify } = require('@/lib/calendarioSync');
     const isSalaJuntas = parseInt(pdv_id) === SALA_JUNTAS_PDV_ID || tipo_evento === 'sala_juntas';
 
-    if (!isSalaJuntas && ![1, 5, 13].includes(rolInt)) {
+    if (!isSalaJuntas && !hasActionPermission(user, 'calendario', 'programar_visita', db)) {
       return NextResponse.json(
-        { error: 'Solo Calidad o Administración pueden programar Visitas Operativas.' },
+        { error: 'Tu cargo no tiene permiso para programar Visitas Operativas (solo Calidad o Administración).' },
+        { status: 403 }
+      );
+    }
+
+    if (isSalaJuntas && !hasActionPermission(user, 'calendario', 'reservar_sala', db)) {
+      return NextResponse.json(
+        { error: 'Tu cargo no tiene permiso para reservar la Sala de Juntas.' },
         { status: 403 }
       );
     }
@@ -135,7 +143,6 @@ export async function POST(request) {
       );
     }
 
-    const db = getDb();
     const canOverride = OVERRIDE_ROLES.includes(rolInt);
 
     // Check for schedule conflicts (Sala de Juntas incluye margen de 1 hora después de cada reserva)
