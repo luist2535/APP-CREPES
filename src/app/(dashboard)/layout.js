@@ -98,12 +98,17 @@ export default function DashboardLayout({ children }) {
   const isDrawingSigRef = useRef(false);
   const [currentSearch, setCurrentSearch] = useState('');
   const [activeSidebarItem, setActiveSidebarItem] = useState('');
+  const [modoVisitaOpen, setModoVisitaOpen] = useState(false);
+  const [visitasCounts, setVisitasCounts] = useState({ approval: 0, pending: 0 });
   const fileInputRef = useRef(null);
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
     setSidebarOpen(false);
+    if (pathname === '/visitas') {
+      setModoVisitaOpen(true);
+    }
     if (typeof window !== 'undefined') {
       setCurrentSearch(window.location.search || '');
       const savedItem = sessionStorage.getItem('crepes_active_sidebar_item');
@@ -135,15 +140,25 @@ export default function DashboardLayout({ children }) {
     const onOpenAvatar = () => setAvatarModalOpen(true);
     const onOpenPw = () => { setPwError(''); setPwSuccess(''); setPasswordModalOpen(true); };
     const onOpenNotifs = () => setNotifDrawerOpen(true);
+    const onVisitasCounts = (ev) => {
+      if (ev?.detail && typeof ev.detail === 'object') {
+        setVisitasCounts({
+          approval: Number(ev.detail.approval) || 0,
+          pending: Number(ev.detail.pending) || 0,
+        });
+      }
+    };
     window.addEventListener('crepes-url-search-sync', onUrlSearchSync);
     window.addEventListener('crepes-open-avatar', onOpenAvatar);
     window.addEventListener('crepes-open-password', onOpenPw);
     window.addEventListener('crepes-open-notifs', onOpenNotifs);
+    window.addEventListener('crepes-visitas-counts', onVisitasCounts);
     return () => {
       window.removeEventListener('crepes-url-search-sync', onUrlSearchSync);
       window.removeEventListener('crepes-open-avatar', onOpenAvatar);
       window.removeEventListener('crepes-open-password', onOpenPw);
       window.removeEventListener('crepes-open-notifs', onOpenNotifs);
+      window.removeEventListener('crepes-visitas-counts', onVisitasCounts);
     };
   }, []);
 
@@ -542,7 +557,35 @@ export default function DashboardLayout({ children }) {
               .catch(() => { });
           };
           loadNotifs();
-          const notifInterval = setInterval(loadNotifs, 25000);
+          const loadVisitasCounters = async () => {
+            if (!checkClientPermission(data.user, 'visitas')) return;
+            try {
+              const resV = await fetch(`/api/visitas?_t=${Date.now()}`, { cache: 'no-store' });
+              if (!resV.ok) return;
+              const dV = await resV.json();
+              const vList = Array.isArray(dV.visitas) ? dV.visitas : [];
+              const approvalCount = vList.filter(v => v.estado === 'finalizada').length;
+              let pendingCount = vList.filter(v => ['pendiente', 'en_progreso', 'devuelta'].includes(v.estado)).length;
+
+              if (checkClientPermission(data.user, 'mantenimiento')) {
+                try {
+                  const resMt = await fetch(`/api/mantenimientos?_t=${Date.now()}`, { cache: 'no-store' });
+                  if (resMt.ok) {
+                    const dMt = await resMt.json();
+                    const mtList = dMt.mantenimientos || dMt.tickets || [];
+                    pendingCount += mtList.filter(m => ['Pendiente', 'Asignado', 'En proceso', 'Por Aprobar'].includes(m.estado)).length;
+                  }
+                } catch (e) { }
+              }
+
+              setVisitasCounts({ approval: approvalCount, pending: pendingCount });
+            } catch (e) { }
+          };
+          loadVisitasCounters();
+          const notifInterval = setInterval(() => {
+            loadNotifs();
+            loadVisitasCounters();
+          }, 25000);
           window.__crepesNotifInterval && clearInterval(window.__crepesNotifInterval);
           window.__crepesNotifInterval = notifInterval;
         } else {
@@ -722,6 +765,87 @@ export default function DashboardLayout({ children }) {
   const activeRouteModKey = resolveModuleForRoute(pathname, currentSearch);
   const isCurrentRouteUnauthorized = pathname !== '/dashboard' && activeRouteModKey && !checkClientPermission(user, activeRouteModKey);
 
+  const userRolInt = parseInt(user.rol_id);
+  const isModoVisitaAuxiliar = [10, 11, 12, 13, 14, 15, 16].includes(userRolInt);
+  const isModoVisitaJefe = [3, 4, 5, 6, 7, 9].includes(userRolInt);
+  const defaultModoVisitaTab = isModoVisitaAuxiliar
+    ? 'pending_tasks'
+    : isModoVisitaJefe
+      ? 'awaiting_approval'
+      : 'list';
+
+  const modoVisitaSubItems = [
+    {
+      name: 'Pendientes de Aprobación',
+      path: '/visitas?tab=awaiting_approval',
+      tab: 'awaiting_approval',
+      visible: hasAccess('/visitas') && (isModoVisitaJefe || userRolInt === 1 || userRolInt === 2),
+      showCounter: true,
+      badgeCount: visitasCounts.approval,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9 11l3 3L22 4" />
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+        </svg>
+      )
+    },
+    {
+      name: 'Tareas por Ejecutar',
+      path: '/visitas?tab=pending_tasks',
+      tab: 'pending_tasks',
+      visible: hasAccess('/visitas') && (isModoVisitaAuxiliar || isModoVisitaJefe || userRolInt === 1 || userRolInt === 2),
+      showCounter: true,
+      badgeCount: visitasCounts.pending,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+        </svg>
+      )
+    },
+    {
+      name: 'Historial de Visitas',
+      path: '/visitas?tab=list',
+      tab: 'list',
+      visible: hasAccess('/visitas'),
+      showCounter: false,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="16" y1="13" x2="8" y2="13" />
+          <line x1="16" y1="17" x2="8" y2="17" />
+        </svg>
+      )
+    },
+    {
+      name: 'Registrar Visita',
+      path: '/visitas?tab=new',
+      tab: 'new',
+      visible: hasAccess('/visitas') && (userRolInt === 1 || userRolInt === 2 || isModoVisitaJefe),
+      showCounter: false,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="16" />
+          <line x1="8" y1="12" x2="16" y2="12" />
+        </svg>
+      )
+    },
+    {
+      name: 'Configurar / Modificar Ítems',
+      path: '/visitas?tab=templates',
+      tab: 'templates',
+      visible: (userRolInt === 1 || userRolInt === 2 || isModoVisitaJefe || userRolInt === 13 || userRolInt === 5) && hasAccess('/plantillas'),
+      showCounter: false,
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+        </svg>
+      )
+    }
+  ].filter(sub => sub.visible);
+
   const sections = [
     {
       title: null,
@@ -781,6 +905,8 @@ export default function DashboardLayout({ children }) {
           name: 'Modo Visita',
           path: '/visitas',
           accessPath: '/visitas',
+          isCollapsible: true,
+          children: modoVisitaSubItems,
           icon: (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -864,17 +990,6 @@ export default function DashboardLayout({ children }) {
               <line x1="3" y1="15" x2="21" y2="15" />
               <line x1="9" y1="3" x2="9" y2="21" />
               <line x1="15" y1="3" x2="15" y2="21" />
-            </svg>
-          )
-        },
-        {
-          name: 'Modificar Ítems / Checklists',
-          path: '/visitas?tab=templates',
-          accessPath: '/plantillas',
-          icon: (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
             </svg>
           )
         }
@@ -985,7 +1100,12 @@ export default function DashboardLayout({ children }) {
 
   // Filter sections by access permissions
   const filteredSections = sections.map(section => {
-    const visibleItems = section.items.filter(item => hasAccess(item.accessPath));
+    const visibleItems = section.items.filter(item => {
+      if (item.isCollapsible) {
+        return Array.isArray(item.children) && item.children.length > 0;
+      }
+      return hasAccess(item.accessPath);
+    });
     return { ...section, items: visibleItems };
   }).filter(section => section.items.length > 0);
 
@@ -1058,6 +1178,100 @@ export default function DashboardLayout({ children }) {
                 </div>
               )}
               {section.items.map((item) => {
+                if (item.isCollapsible && Array.isArray(item.children)) {
+                  const isParentRoute = pathname === item.path;
+                  const currentTabParam = isParentRoute
+                    ? (new URLSearchParams(currentSearch).get('tab') || defaultModoVisitaTab)
+                    : null;
+                  const collapsedTotalBadge = item.children.reduce(
+                    (sum, c) => sum + (c.showCounter ? (Number(c.badgeCount) || 0) : 0),
+                    0
+                  );
+
+                  return (
+                    <div key={`${section.title || 'top'}-${item.name}`} className="sidebar-collapsible-group">
+                      <button
+                        type="button"
+                        className={`sidebar-link sidebar-collapsible-btn ${isParentRoute ? 'parent-active' : ''} ${modoVisitaOpen ? 'expanded' : ''}`}
+                        onClick={() => setModoVisitaOpen(prev => !prev)}
+                        aria-expanded={modoVisitaOpen}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 'var(--spacing-md)',
+                          padding: 'var(--spacing-sm) var(--spacing-md)',
+                          borderRadius: 'var(--radius-md)',
+                          color: isParentRoute ? '#FDF8F3' : 'rgba(255,255,255,0.75)',
+                          transition: 'all 0.2s',
+                          width: '100%'
+                        }}
+                      >
+                        <span className="sidebar-link-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', color: 'currentColor' }}>
+                          {item.icon}
+                        </span>
+                        <span className="sidebar-link-text" style={{ flex: 1, textAlign: 'left' }}>{item.name}</span>
+                        {!modoVisitaOpen && collapsedTotalBadge > 0 && (
+                          <span className="sidebar-sublink-badge has-items" title="Pendientes / Tareas">
+                            {collapsedTotalBadge}
+                          </span>
+                        )}
+                        <span
+                          className="sidebar-chevron"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transform: modoVisitaOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                            transition: 'transform 0.22s ease',
+                            opacity: 0.85
+                          }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="6 9 12 15 18 9" />
+                          </svg>
+                        </span>
+                      </button>
+
+                      {modoVisitaOpen && (
+                        <div className="sidebar-submenu">
+                          {item.children.map((sub) => {
+                            const isSubActive = isParentRoute && currentTabParam === sub.tab;
+                            return (
+                              <Link
+                                key={sub.path}
+                                href={sub.path}
+                                scroll={false}
+                                className={`sidebar-sublink ${isSubActive ? 'active' : ''}`}
+                                onClick={() => {
+                                  setSidebarOpen(false);
+                                  setActiveSidebarItem(sub.name);
+                                  if (typeof window !== 'undefined') {
+                                    sessionStorage.setItem('crepes_active_sidebar_item', sub.name);
+                                  }
+                                  setCurrentSearch(`?tab=${sub.tab}`);
+                                  if (typeof window !== 'undefined') {
+                                    window.dispatchEvent(new CustomEvent('crepes-sidebar-nav', {
+                                      detail: { path: sub.path, base: '/visitas', tab: sub.tab, name: sub.name }
+                                    }));
+                                  }
+                                }}
+                              >
+                                <span className="sidebar-sublink-icon">{sub.icon}</span>
+                                <span className="sidebar-sublink-text">{sub.name}</span>
+                                {sub.showCounter && (
+                                  <span className={`sidebar-sublink-badge ${sub.badgeCount > 0 ? 'has-items' : ''}`}>
+                                    {sub.badgeCount}
+                                  </span>
+                                )}
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 const [itemBase, itemQuery] = item.path.split('?');
                 const isSameBase = pathname === itemBase;
                 let isActive = false;
@@ -1908,6 +2122,96 @@ export default function DashboardLayout({ children }) {
 
         .sidebar-mobile-close {
           display: none;
+        }
+
+        /* Submenú desplegable en sidebar (Modo Visita) */
+        .sidebar-collapsible-group {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+        }
+        .sidebar-collapsible-btn.parent-active {
+          background: rgba(107, 58, 42, 0.45);
+          color: #FDF8F3 !important;
+          border: 1px solid rgba(212, 168, 71, 0.28);
+          font-weight: 600;
+        }
+        .sidebar-collapsible-btn.expanded:not(.parent-active) {
+          background: rgba(255, 255, 255, 0.06);
+          color: #FDF8F3 !important;
+        }
+        .sidebar-submenu {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          margin: 2px 0 6px 22px;
+          padding-left: 10px;
+          border-left: 1.5px solid rgba(212, 168, 71, 0.38);
+          animation: dropDown 0.18s ease-out;
+        }
+        .sidebar-sublink {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          padding: 7px 10px;
+          border-radius: 8px;
+          font-size: 0.8rem;
+          font-weight: 500;
+          color: rgba(253, 248, 243, 0.72);
+          text-decoration: none;
+          transition: all 0.18s ease;
+          line-height: 1.25;
+        }
+        .sidebar-sublink:hover {
+          background: rgba(255, 255, 255, 0.09);
+          color: #FDF8F3;
+        }
+        .sidebar-sublink.active {
+          background: #6B3A2A;
+          color: #FDF8F3;
+          font-weight: 700;
+          box-shadow: 0 2px 8px rgba(30, 14, 7, 0.32);
+          border-left: 2.5px solid #D4A847;
+        }
+        .sidebar-sublink-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 16px;
+          height: 16px;
+          flex-shrink: 0;
+          opacity: 0.9;
+        }
+        .sidebar-sublink.active .sidebar-sublink-icon {
+          color: #E8C56B;
+          opacity: 1;
+        }
+        .sidebar-sublink-text {
+          flex: 1;
+          min-width: 0;
+        }
+        .sidebar-sublink-badge {
+          margin-left: auto;
+          min-width: 20px;
+          height: 19px;
+          padding: 0 6px;
+          border-radius: 999px;
+          font-size: 0.68rem;
+          font-weight: 800;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: rgba(255, 255, 255, 0.12);
+          color: rgba(253, 248, 243, 0.85);
+          flex-shrink: 0;
+        }
+        .sidebar-sublink-badge.has-items {
+          background: #D4A847;
+          color: #2C1810;
+        }
+        .sidebar-sublink.active .sidebar-sublink-badge.has-items {
+          background: #F3D27A;
+          color: #2C1810;
         }
 
         /* Mobile: custom header redesign & global left drawer */

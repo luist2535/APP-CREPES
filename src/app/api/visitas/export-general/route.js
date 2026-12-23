@@ -15,6 +15,8 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const areaId = searchParams.get('area_id');
     const pdvId = searchParams.get('pdv_id');
+    const fechaDesde = searchParams.get('fecha_desde');
+    const fechaHasta = searchParams.get('fecha_hasta');
 
     const db = getDb();
     const assignedCityId = getUserAssignedCityId(user, db);
@@ -48,6 +50,14 @@ export async function GET(request) {
     if (pdvId && pdvId !== 'all') {
       query += ' AND v.pdv_id = ?';
       params.push(parseInt(pdvId));
+    }
+    if (fechaDesde) {
+      query += ' AND v.fecha >= ?';
+      params.push(fechaDesde);
+    }
+    if (fechaHasta) {
+      query += ' AND v.fecha <= ?';
+      params.push(fechaHasta);
     }
 
     query += ' ORDER BY v.fecha DESC, v.hora_inicio DESC';

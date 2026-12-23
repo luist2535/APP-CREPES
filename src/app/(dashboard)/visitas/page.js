@@ -2298,6 +2298,10 @@ export default function VisitasPage() {
   const [selectedCategoriaId, setSelectedCategoriaId] = useState('');
   const [searchTermVisita, setSearchTermVisita] = useState('');
   const [selectedAreaFilter, setSelectedAreaFilter] = useState('all');
+  const [fechaDesdeVisita, setFechaDesdeVisita] = useState('');
+  const [fechaHastaVisita, setFechaHastaVisita] = useState('');
+  const [histPage, setHistPage] = useState(1);
+  const HIST_PAGE_SIZE = 15;
 
   // Custom Confirm & Alert Modal States
   const [confirmModal, setConfirmModal] = useState({
@@ -2552,7 +2556,7 @@ export default function VisitasPage() {
                 pdv_nombre: m.pdv_nombre || (m.equipo_nombre ? `Equipo: ${m.equipo_nombre}` : 'Soporte / Visita Técnica'),
                 ciudad_nombre: m.ciudad_nombre || 'N/A',
                 area_nombre: m.prefijo === 'ST' ? 'Sistemas / Tecnología (ST)' : 'Mantenimiento Técnico (MT)',
-                area_color: m.prefijo === 'ST' ? '#2563EB' : '#D97706',
+                area_color: m.prefijo === 'ST' ? '#6B3A2A' : '#D97706',
                 tipo_visita_nombre: `Ticket ${m.id} · ${m.tipo_mantenimiento || 'Soporte Correctivo'}`,
                 observaciones: m.descripcion || m.observaciones || 'Visita asignada para atención en punto',
                 estado: stMap,
@@ -2626,6 +2630,7 @@ export default function VisitasPage() {
 
     const handleSidebarNav = (e) => {
       if (e.detail && e.detail.base === '/visitas') {
+        setActiveExecutionVisit(null);
         if (e.detail.tab) {
           setActiveTab(e.detail.tab);
         } else {
@@ -2640,9 +2645,45 @@ export default function VisitasPage() {
         }
       }
     };
+    const handlePopState = () => {
+      const qTab = new URLSearchParams(window.location.search).get('tab');
+      if (qTab) {
+        setActiveExecutionVisit(null);
+        setActiveTab(qTab);
+      }
+    };
     window.addEventListener('crepes-sidebar-nav', handleSidebarNav);
-    return () => window.removeEventListener('crepes-sidebar-nav', handleSidebarNav);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('crepes-sidebar-nav', handleSidebarNav);
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
+
+  useEffect(() => {
+    setHistPage(1);
+  }, [searchTermVisita, selectedAreaFilter, fechaDesdeVisita, fechaHastaVisita]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const pendingCnt = visitas.filter(v => ['pendiente', 'en_progreso', 'devuelta'].includes(v.estado)).length;
+    const approvalCnt = visitas.filter(v => v.estado === 'finalizada').length;
+    window.dispatchEvent(new CustomEvent('crepes-visitas-counts', {
+      detail: { approval: approvalCnt, pending: pendingCnt }
+    }));
+  }, [visitas]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeTab) return;
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.get('tab') !== activeTab) {
+      currentUrl.searchParams.set('tab', activeTab);
+      window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}`);
+    }
+    window.dispatchEvent(new CustomEvent('crepes-url-search-sync', {
+      detail: { search: `?tab=${activeTab}` }
+    }));
+  }, [activeTab]);
 
   useEffect(() => {
     checkOfflineQueue();
@@ -3873,18 +3914,57 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
   );
 
   const filteredVisitas = visitas.filter((v) => {
-    const matchesSearch =
-      (v.pdv_nombre || '').toLowerCase().includes(searchTermVisita.toLowerCase()) ||
-      (v.ciudad_nombre || '').toLowerCase().includes(searchTermVisita.toLowerCase()) ||
-      (v.usuario_nombre || '').toLowerCase().includes(searchTermVisita.toLowerCase()) ||
-      (v.responsable_nombre || '').toLowerCase().includes(searchTermVisita.toLowerCase()) ||
-      (v.tipo_visita_nombre || '').toLowerCase().includes(searchTermVisita.toLowerCase()) ||
-      (v.estado || '').toLowerCase().includes(searchTermVisita.toLowerCase());
+    const q = searchTermVisita.trim().toLowerCase();
+    const matchesSearch = !q ||
+      (v.pdv_nombre || '').toLowerCase().includes(q) ||
+      (v.ciudad_nombre || '').toLowerCase().includes(q) ||
+      (v.area_nombre || '').toLowerCase().includes(q) ||
+      (v.usuario_nombre || '').toLowerCase().includes(q) ||
+      (v.responsable_nombre || '').toLowerCase().includes(q) ||
+      (v.tipo_visita_nombre || '').toLowerCase().includes(q) ||
+      (v.estado || '').toLowerCase().includes(q);
 
     const matchesArea = selectedAreaFilter === 'all' || String(v.area_id) === selectedAreaFilter;
+    const visitDate = (v.fecha || '').slice(0, 10);
+    const matchesDesde = !fechaDesdeVisita || (visitDate && visitDate >= fechaDesdeVisita);
+    const matchesHasta = !fechaHastaVisita || (visitDate && visitDate <= fechaHastaVisita);
 
-    return matchesSearch && matchesArea;
+    return matchesSearch && matchesArea && matchesDesde && matchesHasta;
   });
+
+  const totalHistPages = Math.max(1, Math.ceil(filteredVisitas.length / HIST_PAGE_SIZE));
+  const safeHistPage = Math.min(histPage, totalHistPages);
+  const histStartIdx = (safeHistPage - 1) * HIST_PAGE_SIZE;
+  const paginatedVisitas = filteredVisitas.slice(histStartIdx, histStartIdx + HIST_PAGE_SIZE);
+  const hasActiveHistoryFilters = Boolean(searchTermVisita.trim() || selectedAreaFilter !== 'all' || fechaDesdeVisita || fechaHastaVisita);
+  const exportHistoryUrl = `/api/visitas/export-general?area_id=${selectedAreaFilter}&pdv_id=all${fechaDesdeVisita ? `&fecha_desde=${encodeURIComponent(fechaDesdeVisita)}` : ''}${fechaHastaVisita ? `&fecha_hasta=${encodeURIComponent(fechaHastaVisita)}` : ''}`;
+
+  const sectionMetaMap = {
+    awaiting_approval: {
+      title: 'Pendientes de Aprobación',
+      subtitle: 'Revisa las visitas finalizadas por tu equipo, verifica evidencias y autoriza el cierre con tu firma.',
+      badge: `${approvalRequiredVisits.length} por aprobar`
+    },
+    pending_tasks: {
+      title: 'Tareas por Ejecutar',
+      subtitle: 'Visitas programadas y atenciones técnicas asignadas listas para iniciar o diligenciar en el punto de venta.',
+      badge: `${pendingVisits.length} asignadas`
+    },
+    list: {
+      title: 'Historial de Visitas',
+      subtitle: 'Consulta consolidada de inspecciones realizadas, calificaciones obtenidas, respuestas y exportación a Excel.',
+      badge: `${filteredVisitas.length} registro${filteredVisitas.length === 1 ? '' : 's'}`
+    },
+    new: {
+      title: 'Registrar Visita',
+      subtitle: 'Registra una inspección operativa directa seleccionando punto de venta, área inspectora y checklist.'
+    },
+    templates: {
+      title: 'Configurar / Modificar Ítems',
+      subtitle: 'Administra las preguntas, categorías y versiones de los checklists operativos por área.'
+    }
+  };
+  const currentSectionMeta = sectionMetaMap[activeTab] || sectionMetaMap.list;
 
   return (
     <div className="visitas-page-container">
@@ -3937,118 +4017,37 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
         </div>
       )}
 
-      {/* Navigation tabs */}
-      <div className="tabs-header no-print" style={{ display: 'flex', borderBottom: '2px solid #E8DDD4', marginBottom: '20px', gap: '20px', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {(isUserJefe(userRole) || userRole === 1 || userRole === 2) && (
-          <button
-            className={`tab-btn ${activeTab === 'awaiting_approval' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('awaiting_approval'); setActiveExecutionVisit(null); }}
-            style={{
-              padding: '12px 16px',
-              fontSize: '0.9rem',
-              fontWeight: 'bold',
-              background: 'none',
-              border: 'none',
-              borderBottom: activeTab === 'awaiting_approval' ? '3px solid #6B3A2A' : '3px solid transparent',
-              color: activeTab === 'awaiting_approval' ? '#6B3A2A' : '#777',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              margin: 0,
-              whiteSpace: 'nowrap'
-            }}
-          >
-            <span className="desktop-only-inline">📋 Pendientes de Aprobación</span>
-            <span className="mobile-only-inline">📋 Pendientes</span> ({approvalRequiredVisits.length})
-          </button>
-        )}
+      {/* Encabezado limpio de la sección activa (navegación integrada en el menú lateral) */}
+      {!activeExecutionVisit && (
+        <div className="visitas-section-banner no-print">
+          <div className="visitas-section-banner-text">
+            <div className="visitas-section-title-row">
+              <h2 className="visitas-section-title">{currentSectionMeta.title}</h2>
+              {currentSectionMeta.badge && (
+                <span className="visitas-section-count-pill">{currentSectionMeta.badge}</span>
+              )}
+            </div>
+            <p className="visitas-section-subtitle">{currentSectionMeta.subtitle}</p>
+          </div>
 
-        {(isUserAuxiliar(userRole) || isUserJefe(userRole) || userRole === 1 || userRole === 2) && (
-          <button
-            className={`tab-btn ${activeTab === 'pending_tasks' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('pending_tasks'); setActiveExecutionVisit(null); }}
-            style={{
-              padding: '12px 16px',
-              fontSize: '0.9rem',
-              fontWeight: 'bold',
-              background: 'none',
-              border: 'none',
-              borderBottom: activeTab === 'pending_tasks' ? '3px solid #6B3A2A' : '3px solid transparent',
-              color: activeTab === 'pending_tasks' ? '#6B3A2A' : '#777',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              margin: 0,
-              whiteSpace: 'nowrap'
-            }}
-          >
-            🛠️ Tareas por Ejecutar ({pendingVisits.length})
-          </button>
-        )}
-
-        <button
-          className={`tab-btn ${activeTab === 'list' ? 'active' : ''}`}
-          onClick={() => { setActiveTab('list'); setActiveExecutionVisit(null); }}
-          style={{
-            padding: '12px 16px',
-            fontSize: '0.9rem',
-            fontWeight: 'bold',
-            background: 'none',
-            border: 'none',
-            borderBottom: activeTab === 'list' ? '3px solid #6B3A2A' : '3px solid transparent',
-            color: activeTab === 'list' ? '#6B3A2A' : '#777',
-            cursor: 'pointer',
-            transition: 'all 0.2s',
-            margin: 0,
-            whiteSpace: 'nowrap'
-          }}
-        >
-          <span className="desktop-only-inline">📋 Historial de Visitas</span>
-          <span className="mobile-only-inline">📋 Historial</span>
-        </button>
-
-        {(userRole === 1 || userRole === 2 || isUserJefe(userRole)) && (
-          <button
-            className={`tab-btn ${activeTab === 'new' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('new'); setActiveExecutionVisit(null); }}
-            style={{
-              padding: '12px 16px',
-              fontSize: '0.9rem',
-              fontWeight: 'bold',
-              background: 'none',
-              border: 'none',
-              borderBottom: activeTab === 'new' ? '3px solid #6B3A2A' : '3px solid transparent',
-              color: activeTab === 'new' ? '#6B3A2A' : '#777',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              margin: 0,
-              whiteSpace: 'nowrap'
-            }}
-          >
-            ➕ Registrar Visita
-          </button>
-        )}
-
-        {(userRole === 1 || userRole === 2 || isUserJefe(userRole) || userRole === 13 || userRole === 5) && (
-          <button
-            className={`tab-btn ${activeTab === 'templates' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('templates'); setActiveExecutionVisit(null); }}
-            style={{
-              padding: '12px 16px',
-              fontSize: '0.9rem',
-              fontWeight: 'bold',
-              background: 'none',
-              border: 'none',
-              borderBottom: activeTab === 'templates' ? '3px solid #6B3A2A' : '3px solid transparent',
-              color: activeTab === 'templates' ? '#6B3A2A' : '#777',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              margin: 0,
-              whiteSpace: 'nowrap'
-            }}
-          >
-            ⚙️ Configurar / Modificar Ítems
-          </button>
-        )}
-      </div>
+          {activeTab === 'list' && visitas.length > 0 && (
+            <div className="visitas-section-banner-actions">
+              <a
+                href={exportHistoryUrl}
+                className="visitas-excel-export-btn"
+                title="Exportar listado filtrado a Excel"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>Exportar a Excel</span>
+              </a>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Execution Form View (Active when Auxiliar has opened a task) */}
       {activeExecutionVisit ? (
@@ -4726,14 +4725,14 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                   <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#1E293B', width: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'center' }}>
                                     {ev.nombre || `Foto ${idx + 1}`}
                                   </span>
-                                  <a href={ev.url} target="_blank" rel="noreferrer" style={{ fontSize: '0.72rem', color: '#2563EB', textDecoration: 'underline', marginTop: '4px', fontWeight: '600' }}>
+                                  <a href={ev.url} target="_blank" rel="noreferrer" style={{ fontSize: '0.72rem', color: '#6B3A2A', textDecoration: 'underline', marginTop: '4px', fontWeight: '600' }}>
                                     Ver foto
                                   </a>
                                 </div>
                               ))}
                             </div>
                           ) : (
-                            <div style={{ textAlign: 'center', padding: '24px 10px', color: '#3B82F6', fontSize: '0.88rem', fontWeight: '600' }}>
+                            <div style={{ textAlign: 'center', padding: '24px 10px', color: '#785A46', fontSize: '0.88rem', fontWeight: '600' }}>
                               No hay fotografías adjuntas aún. Haz clic en "➕ Adjuntar Evidencias (Subir 5+ fotos)" para cargar múltiples fotos de la inspección.
                             </div>
                           )}
@@ -4902,11 +4901,8 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
 
       {/* Tab 1: Auxiliar Tasks list */}
       {(!activeExecutionVisit && activeTab === 'pending_tasks') && (
-        <div className="visitas-list-tab animate-fade-in no-print" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div className="card shadow-md">
-            <div className="card-header" style={{ padding: '15px 20px', borderBottom: '1px solid var(--color-border-light)' }}>
-              <h3 style={{ margin: 0, fontWeight: 'bold' }}>📥 Mis Tareas y Visitas Asignadas</h3>
-            </div>
+        <div className="visitas-list-tab animate-fade-in no-print" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="card shadow-md" style={{ border: '1px solid #E8DDD4', overflow: 'hidden' }}>
             <div className="card-body px-0 py-0">
               {pendingVisits.length > 0 ? (
                 <>
@@ -4915,25 +4911,27 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                     <table className="visitas-table">
                       <thead>
                         <tr>
-                          <th>Fecha</th>
-                          <th>PDV</th>
+                          <th style={{ width: '115px' }}>Fecha</th>
+                          <th>Punto de Venta</th>
                           <th>Área</th>
+                          <th>Tipo / Referencia</th>
                           <th>Observaciones</th>
-                          <th>Estado</th>
-                          <th>Acción</th>
+                          <th style={{ width: '135px' }}>Estado</th>
+                          <th style={{ width: '210px', textAlign: 'right' }}>Acciones</th>
                         </tr>
                       </thead>
                       <tbody>
                         {pendingVisits.map((v) => (
                           <tr key={v.id}>
-                            <td>{v.fecha}</td>
-                            <td className="font-semibold">{v.pdv_nombre} ({v.ciudad_nombre})</td>
+                            <td style={{ whiteSpace: 'nowrap', color: '#5C4033', fontWeight: 500 }}>{v.fecha}</td>
+                            <td className="font-semibold" style={{ color: '#2C1810' }}>{v.pdv_nombre} <span style={{ color: '#8C7365', fontWeight: 500, fontSize: '0.8rem' }}>({v.ciudad_nombre})</span></td>
                             <td>
                               <span className="area-color-tag" style={{ borderLeftColor: v.area_color || '#6B3A2A' }}>
                                 {v.area_nombre}
                               </span>
                             </td>
-                            <td>{v.observaciones || 'Sin detalles adicionales'}</td>
+                            <td style={{ color: '#4A3528' }}>{v.tipo_visita_nombre || 'Visita Operativa'}</td>
+                            <td style={{ maxWidth: '280px', color: '#6B5B52' }}>{v.observaciones || 'Sin detalles adicionales'}</td>
                             <td>
                               <span className={`status-pill ${v.estado}`}>
                                 {v.estado === 'pendiente' && '⏳ Pendiente'}
@@ -4941,8 +4939,8 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 {v.estado === 'devuelta' && '❌ Devuelta'}
                               </span>
                             </td>
-                            <td>
-                              <div className="action-buttons-group">
+                            <td style={{ textAlign: 'right' }}>
+                              <div className="action-buttons-group" style={{ justifyContent: 'flex-end' }}>
                                 {v.origen === 'mantenimiento' ? (
                                   <button
                                     className="btn btn-primary btn-sm"
@@ -4980,12 +4978,12 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                     </table>
                   </div>
 
-                  {/* Card-based list for both Desktop & Mobile */}
-                  <div className="visitas-cards-grid" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  {/* Mobile Card-based list */}
+                  <div className="visitas-cards-grid mobile-only-cards" style={{ padding: '16px', flexDirection: 'column', gap: '14px' }}>
                     {pendingVisits.map((v) => {
                       const statusConfig = {
                         pendiente: { label: '⏳ PENDIENTE', bg: '#FEF3C7', color: '#92400E' },
-                        en_progreso: { label: '⚙️ EN PROGRESO', bg: '#DBEAFE', color: '#1E40AF' },
+                        en_progreso: { label: '⚙️ EN PROGRESO', bg: '#FDE68A', color: '#78350F' },
                         devuelta: { label: '❌ DEVUELTA', bg: '#FEE2E2', color: '#991B1B' }
                       };
                       const st = statusConfig[v.estado] || statusConfig.pendiente;
@@ -5149,11 +5147,8 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
 
       {/* Tab 2: Jefe Awaiting Approval list */}
       {(!activeExecutionVisit && activeTab === 'awaiting_approval') && (
-        <div className="visitas-list-tab animate-fade-in no-print" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div className="card shadow-md">
-            <div className="card-header" style={{ padding: '15px 20px', borderBottom: '1px solid var(--color-border-light)' }}>
-              <h3 style={{ margin: 0, fontWeight: 'bold' }}>📋 Visitas Pendientes de Aprobación</h3>
-            </div>
+        <div className="visitas-list-tab animate-fade-in no-print" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="card shadow-md" style={{ border: '1px solid #E8DDD4', overflow: 'hidden' }}>
             <div className="card-body px-0 py-0">
               {approvalRequiredVisits.length > 0 ? (
                 <>
@@ -5162,28 +5157,59 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                     <table className="visitas-table">
                       <thead>
                         <tr>
-                          <th>Fecha</th>
-                          <th>PDV</th>
+                          <th style={{ width: '115px' }}>Fecha</th>
+                          <th>Punto de Venta</th>
                           <th>Área</th>
                           <th>Tipo de Visita</th>
                           <th>Ejecutado Por</th>
-                          <th>Estado</th>
+                          <th style={{ width: '130px' }}>Calificación</th>
+                          <th style={{ width: '135px' }}>Estado</th>
+                          <th style={{ width: '240px', textAlign: 'right' }}>Acciones</th>
                         </tr>
                       </thead>
                       <tbody>
                         {approvalRequiredVisits.map((v) => (
                           <tr key={v.id}>
-                            <td>{v.fecha}</td>
-                            <td className="font-semibold">{v.pdv_nombre} ({v.ciudad_nombre})</td>
+                            <td style={{ whiteSpace: 'nowrap', color: '#5C4033', fontWeight: 500 }}>{v.fecha}</td>
+                            <td className="font-semibold" style={{ color: '#2C1810' }}>{v.pdv_nombre} <span style={{ color: '#8C7365', fontWeight: 500, fontSize: '0.8rem' }}>({v.ciudad_nombre})</span></td>
                             <td>
                               <span className="area-color-tag" style={{ borderLeftColor: v.area_color || '#6B3A2A' }}>
                                 {v.area_nombre}
                               </span>
                             </td>
                             <td>{v.tipo_visita_nombre || 'Sin definir'}</td>
-                            <td>{v.responsable_nombre}</td>
+                            <td style={{ fontWeight: 600, color: '#3D1F14' }}>{v.responsable_nombre || v.usuario_nombre || 'No asignado'}</td>
                             <td>
-                              <span className="status-pill finalizada" style={{ backgroundColor: '#F3E8FF', color: '#6B21A8', fontWeight: 'bold' }}>⏳ FINALIZADA</span>
+                              {(() => {
+                                const score = calculateVisitScore(v, plantillas);
+                                if (!score) return <span className="text-muted" style={{ fontSize: '0.8rem' }}>—</span>;
+                                return (
+                                  <span style={{ backgroundColor: score.badgeBg, color: score.badgeColor, fontWeight: '800', fontSize: '0.78rem', padding: '4px 10px', borderRadius: '20px', border: '1px solid currentColor', display: 'inline-block', whiteSpace: 'nowrap' }}>
+                                    {score.porcentaje}% ({score.satisfactorios}/{score.totalAspectos - score.noAplica})
+                                  </span>
+                                );
+                              })()}
+                            </td>
+                            <td>
+                              <span className="status-pill finalizada">⏳ Por Aprobar</span>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  className="visita-action-btn secondary"
+                                  onClick={() => handleOpenVisitDetails(v)}
+                                >
+                                  Ver Respuestas
+                                </button>
+                                <button
+                                  type="button"
+                                  className="visita-action-btn primary"
+                                  onClick={() => handleOpenVisitDetails(v)}
+                                >
+                                  Revisar y Aprobar ✍️
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -5191,8 +5217,8 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                     </table>
                   </div>
 
-                  {/* Desktop & Mobile Card-based detailed list */}
-                  <div className="visitas-cards-grid" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  {/* Mobile Card-based detailed list */}
+                  <div className="visitas-cards-grid mobile-only-cards" style={{ padding: '16px', flexDirection: 'column', gap: '14px' }}>
                     {approvalRequiredVisits.map((v) => {
                       // Custom role translation
                       const getTechRoleName = (roleId, areaName) => {
@@ -5273,18 +5299,19 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                               <span
                                 className="status-pill finalizada"
                                 style={{
-                                  backgroundColor: '#F3E8FF',
-                                  color: '#6B21A8',
+                                  backgroundColor: '#F5EDE4',
+                                  color: '#6B3A2A',
+                                  border: '1px solid #DECDBB',
                                   fontWeight: 'bold',
-                                  fontSize: '0.75rem',
-                                  padding: '6px 12px',
+                                  fontSize: '0.74rem',
+                                  padding: '5px 12px',
                                   borderRadius: '20px',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '4px'
                                 }}
                               >
-                                🏆 FINALIZADA
+                                🏆 POR APROBAR
                               </span>
                             </div>
                           </div>
@@ -5341,52 +5368,70 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
       {/* Tab 3: History list */}
       {(!activeExecutionVisit && activeTab === 'list') && (
         <div className="visitas-list-tab animate-fade-in no-print">
-          <div className="visitas-table-card card shadow-md">
-            <div className="card-header" style={{ borderBottom: 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <h3 style={{ margin: 0 }}>📋 Historial de Visitas Registradas</h3>
-              <a
-                href={`/api/visitas/export-general?area_id=${selectedAreaFilter}&pdv_id=all`}
-                className="btn btn-sm"
-                style={{
-                  backgroundColor: '#15803D',
-                  color: '#ffffff',
-                  fontWeight: 'bold',
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 2px 6px rgba(21, 128, 61, 0.2)'
-                }}
-              >
-                📊 Exportar Todo a Excel
-              </a>
-            </div>
-
+          <div className="visitas-table-card card shadow-md" style={{ border: '1px solid #E8DDD4', overflow: 'hidden' }}>
             {visitas.length > 0 ? (
               <div>
-                {/* Search & Filter Bar */}
-                <div style={{ display: 'flex', gap: 'var(--spacing-md)', padding: 'var(--spacing-md)', borderTop: '1px solid var(--color-border-light)', borderBottom: '1px solid var(--color-border-light)', flexWrap: 'wrap', alignItems: 'center', backgroundColor: 'var(--color-bg-primary)' }}>
-                  <div style={{ flex: '1', minWidth: '200px' }}>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="🔍 Buscar por PDV, ciudad, inspector, tipo, estado..."
-                      value={searchTermVisita}
-                      onChange={(e) => setSearchTermVisita(e.target.value)}
-                      style={{ padding: '8px 12px', fontSize: '0.85rem' }}
-                    />
+                {/* Zona unificada de búsqueda y filtros */}
+                <div className="visitas-filter-zone">
+                  <div className="visitas-filter-top-row">
+                    <div className="visitas-search-box">
+                      <span className="visitas-search-icon">🔍</span>
+                      <input
+                        type="text"
+                        className="form-input visitas-search-input"
+                        placeholder="Buscar por punto de venta, ciudad, área, inspector, tipo o estado..."
+                        value={searchTermVisita}
+                        onChange={(e) => setSearchTermVisita(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="visitas-date-filters">
+                      <div className="visitas-date-field">
+                        <label htmlFor="hist-fecha-desde">Desde</label>
+                        <input
+                          id="hist-fecha-desde"
+                          type="date"
+                          className="form-input visitas-date-input"
+                          value={fechaDesdeVisita}
+                          onChange={(e) => setFechaDesdeVisita(e.target.value)}
+                        />
+                      </div>
+                      <div className="visitas-date-field">
+                        <label htmlFor="hist-fecha-hasta">Hasta</label>
+                        <input
+                          id="hist-fecha-hasta"
+                          type="date"
+                          className="form-input visitas-date-input"
+                          value={fechaHastaVisita}
+                          onChange={(e) => setFechaHastaVisita(e.target.value)}
+                        />
+                      </div>
+                      {hasActiveHistoryFilters && (
+                        <button
+                          type="button"
+                          className="visitas-clear-filters-btn"
+                          onClick={() => {
+                            setSearchTermVisita('');
+                            setSelectedAreaFilter('all');
+                            setFechaDesdeVisita('');
+                            setFechaHastaVisita('');
+                          }}
+                        >
+                          Limpiar filtros
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--color-text-secondary)', textTransform: 'uppercase', marginRight: '4px' }}>Filtrar Área:</span>
+
+                  <div className="visitas-area-chips-row">
+                    <span className="visitas-filter-label">Área:</span>
                     <button
                       type="button"
                       className={`filter-chip ${selectedAreaFilter === 'all' ? 'active' : ''}`}
                       onClick={() => setSelectedAreaFilter('all')}
-                      style={{ padding: '6px 12px', fontSize: '0.75rem' }}
+                      style={{ padding: '5px 12px', fontSize: '0.75rem' }}
                     >
-                      Todas ({visitas.length})
+                      Todas <span className="filter-chip-count">{visitas.length}</span>
                     </button>
                     {areas.map(a => {
                       const count = visitas.filter(v => v.area_id === a.id).length;
@@ -5396,7 +5441,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                           type="button"
                           className={`filter-chip ${selectedAreaFilter === String(a.id) ? 'active' : ''}`}
                           onClick={() => setSelectedAreaFilter(String(a.id))}
-                          style={{ padding: '6px 12px', fontSize: '0.75rem', borderLeft: `3px solid ${a.color || '#6B3A2A'}` }}
+                          style={{ padding: '5px 12px', fontSize: '0.75rem', borderLeft: `3px solid ${a.color || '#6B3A2A'}` }}
                         >
                           {a.nombre} <span className="filter-chip-count">{count}</span>
                         </button>
@@ -5409,23 +5454,25 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                   <table className="visitas-table">
                     <thead>
                       <tr>
-                        <th>Fecha</th>
-                        <th>PDV</th>
+                        <th style={{ width: '108px' }}>Fecha</th>
+                        <th>Punto de Venta</th>
                         <th>Área</th>
                         <th>Tipo de Visita</th>
                         <th>Inspector</th>
                         <th>Responsable</th>
-                        <th>Calificación</th>
-                        <th>Estado</th>
-                        <th>Detalle</th>
+                        <th style={{ width: '125px' }}>Calificación</th>
+                        <th style={{ width: '132px' }}>Estado</th>
+                        <th style={{ width: '250px', textAlign: 'right' }}>Acciones</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredVisitas.length > 0 ? (
-                        filteredVisitas.map((v) => (
+                      {paginatedVisitas.length > 0 ? (
+                        paginatedVisitas.map((v) => (
                           <tr key={v.id}>
-                            <td>{v.fecha}</td>
-                            <td className="font-semibold">{v.pdv_nombre} ({v.ciudad_nombre})</td>
+                            <td style={{ whiteSpace: 'nowrap', color: '#5C4033', fontWeight: 500 }}>{v.fecha}</td>
+                            <td className="font-semibold" style={{ color: '#2C1810' }}>
+                              {v.pdv_nombre} <span style={{ color: '#8C7365', fontWeight: 500, fontSize: '0.8rem' }}>({v.ciudad_nombre})</span>
+                            </td>
                             <td>
                               <span className="area-color-tag" style={{ borderLeftColor: v.area_color || '#6B3A2A' }}>
                                 {v.area_nombre}
@@ -5439,7 +5486,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 const score = calculateVisitScore(v, plantillas);
                                 if (!score) return <span className="text-muted" style={{ fontSize: '0.8rem' }}>—</span>;
                                 return (
-                                  <span style={{ backgroundColor: score.badgeBg, color: score.badgeColor, fontWeight: '800', fontSize: '0.8rem', padding: '4px 10px', borderRadius: '20px', border: '1px solid currentColor', display: 'inline-block', whiteSpace: 'nowrap' }}>
+                                  <span style={{ backgroundColor: score.badgeBg, color: score.badgeColor, fontWeight: '800', fontSize: '0.78rem', padding: '4px 10px', borderRadius: '20px', border: '1px solid currentColor', display: 'inline-block', whiteSpace: 'nowrap' }}>
                                     {score.porcentaje}% ({score.satisfactorios}/{score.totalAspectos - score.noAplica})
                                   </span>
                                 );
@@ -5455,34 +5502,33 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 {v.estado === 'cerrada' && '🔒 Cerrada'}
                               </span>
                             </td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                 {v.estado === 'pendiente' && (
-                                  <button className="btn btn-primary btn-sm" onClick={() => handleStartWork(v.id)}>
-                                    Iniciar Trabajo 🚀
+                                  <button className="visita-action-btn primary" onClick={() => handleStartWork(v.id)}>
+                                    Iniciar 🚀
                                   </button>
                                 )}
                                 {v.estado === 'devuelta' && (
-                                  <button className="btn btn-warning btn-sm" onClick={() => handleOpenExecutionForm(v)}>
+                                  <button className="visita-action-btn warning" onClick={() => handleOpenExecutionForm(v)}>
                                     Corregir ⚙️
                                   </button>
                                 )}
                                 {v.estado === 'en_progreso' && (
-                                  <button className="btn btn-success btn-sm" onClick={() => handleOpenExecutionForm(v)}>
-                                    Diligenciar Formulario 📋
+                                  <button className="visita-action-btn primary" onClick={() => handleOpenExecutionForm(v)}>
+                                    Diligenciar 📋
                                   </button>
                                 )}
                                 <button
-                                  className="btn btn-secondary btn-sm"
+                                  className="visita-action-btn secondary"
                                   onClick={() => handleOpenVisitDetails(v)}
                                 >
-                                  Ver Respuestas 👁️
+                                  Respuestas 👁️
                                 </button>
                                 {['completada', 'cerrada', 'finalizada'].includes(v.estado) && v.plantilla_id && (
                                   <a
                                     href={`/api/visitas/export?id=${v.id}`}
-                                    className="btn btn-sm"
-                                    style={{ backgroundColor: '#15803D', color: '#ffffff', border: '1px solid #14532D', padding: '4px 8px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                    className="visita-action-btn excel"
                                     title="Exportar esta visita a Excel"
                                   >
                                     📥 Excel
@@ -5490,8 +5536,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 )}
                                 {(parseInt(currentUser?.rol_id) === 1 || parseInt(currentUser?.rol_id) > 9 || parseInt(v.user_id) === parseInt(currentUser?.id)) && (
                                   <button
-                                    className="btn btn-sm"
-                                    style={{ backgroundColor: '#FEE2E2', color: '#991B1B', border: '1px solid #FECACA', padding: '4px 8px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+                                    className="visita-action-btn danger-icon"
                                     onClick={() => {
                                       triggerConfirm(
                                         '¿Eliminar Visita?',
@@ -5512,7 +5557,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                         }
                                       );
                                     }}
-                                    title="Eliminar visita por error o arrepentimiento"
+                                    title="Eliminar visita"
                                   >
                                     🗑️
                                   </button>
@@ -5524,7 +5569,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                       ) : (
                         <tr>
                           <td colSpan="9" style={{ textAlign: 'center', padding: 'var(--spacing-xl)', color: 'var(--color-text-muted)' }}>
-                            No se encontraron visitas que coincidan con la búsqueda.
+                            No se encontraron visitas que coincidan con los filtros seleccionados.
                           </td>
                         </tr>
                       )}
@@ -5533,19 +5578,19 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                 </div>
 
                 {/* Mobile cards for history list */}
-                <div className="visitas-cards-grid" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  {filteredVisitas.length > 0 ? filteredVisitas.map((v) => {
+                <div className="visitas-cards-grid mobile-only-cards" style={{ padding: '16px', flexDirection: 'column', gap: '14px' }}>
+                  {paginatedVisitas.length > 0 ? paginatedVisitas.map((v) => {
                     const stateMap = {
                       pendiente: { label: '⏳ PENDIENTE', bg: '#FEF3C7', color: '#92400E' },
-                      en_progreso: { label: '⚙️ EN PROGRESO', bg: '#DBEAFE', color: '#1E40AF' },
-                      finalizada: { label: '📋 POR APROBAR', bg: '#F3E8FF', color: '#6B21A8' },
+                      en_progreso: { label: '⚙️ EN PROGRESO', bg: '#FDE68A', color: '#78350F' },
+                      finalizada: { label: '📋 POR APROBAR', bg: '#F5EDE4', color: '#6B3A2A' },
                       devuelta: { label: '❌ DEVUELTA', bg: '#FEE2E2', color: '#991B1B' },
                       completada: { label: '✔ COMPLETADA', bg: '#DCFCE7', color: '#15803D' },
-                      cerrada: { label: '🔒 CERRADA', bg: '#F1F5F9', color: '#475569' },
+                      cerrada: { label: '🔒 CERRADA', bg: '#E7E5E4', color: '#44403C' },
                     };
                     const st = stateMap[v.estado] || stateMap.pendiente;
                     return (
-                      <div key={v.id} className="visita-pending-card" style={{ backgroundColor: '#fff', border: '1.5px solid #e8ddd4', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(44,24,16,0.05)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div key={v.id} className="visita-pending-card" style={{ backgroundColor: '#fff', border: '1.5px solid #e8ddd4', borderRadius: '12px', padding: '16px', boxShadow: '0 2px 8px rgba(44,24,16,0.05)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         {/* Top: PDV + Badge */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                           <div style={{ fontWeight: '800', color: 'var(--color-primary-dark)', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -5570,9 +5615,9 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                         {/* Content */}
                         <div className="pending-card-content-row" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: '1', minWidth: '140px' }}>
-                            <div style={{ fontSize: '0.82rem', color: '#555', display: 'flex', gap: '6px', alignItems: 'center' }}><span>📋</span> {v.area_nombre}</div>
+                            <div style={{ fontSize: '0.82rem', color: '#555', display: 'flex', gap: '6px', alignItems: 'center' }}><span>🏷️</span> {v.area_nombre}</div>
                             <div style={{ fontSize: '0.82rem', color: '#555', display: 'flex', gap: '6px', alignItems: 'center' }}><span>📋</span> {v.tipo_visita_nombre || 'Soporte General'}</div>
-                            <div style={{ fontSize: '0.78rem', color: '#888', fontStyle: 'italic', display: 'flex', gap: '6px', alignItems: 'center' }}><span>📅</span> {v.fecha}</div>
+                            <div style={{ fontSize: '0.78rem', color: '#888', fontStyle: 'italic', display: 'flex', gap: '6px', alignItems: 'center' }}><span>📅</span> {v.fecha} · {v.usuario_nombre || 'Inspector'}</div>
                           </div>
                           {v.responsable_nombre && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -5580,7 +5625,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                                 {getInitials(v.responsable_nombre)}
                               </div>
                               <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ fontSize: '0.7rem', color: '#888', textTransform: 'uppercase', fontWeight: 'bold' }}>Técnico</span>
+                                <span style={{ fontSize: '0.7rem', color: '#888', textTransform: 'uppercase', fontWeight: 'bold' }}>Responsable</span>
                                 <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#4A2518' }}>{v.responsable_nombre}</span>
                               </div>
                             </div>
@@ -5588,37 +5633,106 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                         </div>
 
                         {/* Footer */}
-                        <div className="pending-card-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap', borderTop: '1px solid #f2ece6', paddingTop: '10px' }}>
+                        <div className="pending-card-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #f2ece6', paddingTop: '10px' }}>
                           {v.estado === 'pendiente' && (
-                            <button className="btn btn-primary btn-sm" onClick={() => handleStartWork(v.id)} style={{ padding: '8px 14px', fontSize: '0.82rem' }}>
-                              Iniciar Trabajo 🚀
+                            <button className="visita-action-btn primary" onClick={() => handleStartWork(v.id)}>
+                              Iniciar 🚀
                             </button>
                           )}
                           {v.estado === 'devuelta' && (
-                            <button className="btn btn-warning btn-sm" onClick={() => handleOpenExecutionForm(v)} style={{ padding: '8px 14px', fontSize: '0.82rem' }}>
+                            <button className="visita-action-btn warning" onClick={() => handleOpenExecutionForm(v)}>
                               Corregir ⚙️
                             </button>
                           )}
                           {v.estado === 'en_progreso' && (
-                            <button className="btn btn-success btn-sm" onClick={() => handleOpenExecutionForm(v)} style={{ padding: '8px 14px', fontSize: '0.82rem' }}>
-                              Diligenciar Formulario 📋
+                            <button className="visita-action-btn primary" onClick={() => handleOpenExecutionForm(v)}>
+                              Diligenciar 📋
                             </button>
                           )}
                           <button
+                            type="button"
+                            className="visita-action-btn secondary"
                             onClick={() => handleOpenVisitDetails(v)}
-                            style={{ backgroundColor: '#6B3A2A', color: '#fff', fontWeight: 'bold', fontSize: '0.82rem', padding: '8px 16px', borderRadius: '6px', cursor: 'pointer', border: 'none' }}
                           >
-                            Ver Detalles 👁️
+                            Respuestas 👁️
                           </button>
+                          {['completada', 'cerrada', 'finalizada'].includes(v.estado) && v.plantilla_id && (
+                            <a
+                              href={`/api/visitas/export?id=${v.id}`}
+                              className="visita-action-btn excel"
+                              title="Exportar a Excel"
+                            >
+                              📥 Excel
+                            </a>
+                          )}
+                          {(parseInt(currentUser?.rol_id) === 1 || parseInt(currentUser?.rol_id) > 9 || parseInt(v.user_id) === parseInt(currentUser?.id)) && (
+                            <button
+                              type="button"
+                              className="visita-action-btn danger-icon"
+                              onClick={() => {
+                                triggerConfirm(
+                                  '¿Eliminar Visita?',
+                                  `¿Estás seguro de que deseas eliminar la visita del ${v.fecha} en ${v.pdv_nombre}? Esta acción no se puede deshacer.`,
+                                  async () => {
+                                    try {
+                                      const res = await fetch(`/api/visitas?id=${v.id}`, { method: 'DELETE' });
+                                      const data = await res.json();
+                                      if (res.ok) {
+                                        triggerAlert('Visita Eliminada', 'La visita y todas sus evidencias se han eliminado correctamente.', 'success');
+                                        loadData();
+                                      } else {
+                                        triggerAlert('Error al eliminar', data.error || 'Ocurrió un error en el servidor al intentar eliminar la visita.', 'error');
+                                      }
+                                    } catch (err) {
+                                      triggerAlert('Error de Conexión', 'No se pudo contactar con el servidor para eliminar la visita.', 'error');
+                                    }
+                                  }
+                                );
+                              }}
+                              title="Eliminar visita"
+                            >
+                              🗑️
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
                   }) : (
                     <div className="card text-center text-muted" style={{ border: 'none', padding: '20px' }}>
-                      <p>No se encontraron visitas que coincidan con la búsqueda.</p>
+                      <p>No se encontraron visitas que coincidan con los filtros seleccionados.</p>
                     </div>
                   )}
                 </div>
+
+                {/* Paginación del Historial */}
+                {filteredVisitas.length > 0 && (
+                  <div className="visitas-pagination-bar">
+                    <div className="visitas-pagination-info">
+                      Mostrando <strong>{histStartIdx + 1}</strong>–<strong>{Math.min(histStartIdx + HIST_PAGE_SIZE, filteredVisitas.length)}</strong> de <strong>{filteredVisitas.length}</strong> visitas
+                    </div>
+                    <div className="visitas-pagination-controls">
+                      <button
+                        type="button"
+                        className="visitas-page-btn"
+                        disabled={safeHistPage <= 1}
+                        onClick={() => setHistPage(p => Math.max(1, p - 1))}
+                      >
+                        ← Anterior
+                      </button>
+                      <span className="visitas-page-indicator">
+                        Página <strong>{safeHistPage}</strong> de <strong>{totalHistPages}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="visitas-page-btn"
+                        disabled={safeHistPage >= totalHistPages}
+                        onClick={() => setHistPage(p => Math.min(totalHistPages, p + 1))}
+                      >
+                        Siguiente →
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="card text-center text-muted py-8 shadow-sm">
@@ -6229,7 +6343,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                   )}
 
                   {/* Save options and button */}
-                  <div style={{ marginTop: '20px', borderTop: '2px solid #CBD5E1', paddingTop: '20px', display: 'flex', flexDirection: 'column', gap: '16px', background: '#EFF6FF', padding: '20px', borderRadius: '14px', border: '1px solid #BFDBFE' }}>
+                  <div style={{ marginTop: '20px', paddingTop: '20px', display: 'flex', flexDirection: 'column', gap: '16px', background: '#FAF5EF', padding: '20px', borderRadius: '14px', border: '1px solid #E5D5C5' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '20px', alignItems: 'center', justifyContent: 'space-between' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <input
@@ -6237,9 +6351,9 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
                           type="checkbox"
                           checked={guardarComoNuevaVersion}
                           onChange={(e) => setGuardarComoNuevaVersion(e.target.checked)}
-                          style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                          style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#6B3A2A' }}
                         />
-                        <label htmlFor="guardar-nueva-version-chk" style={{ fontWeight: 'bold', fontSize: '0.92rem', color: '#1E40AF', cursor: 'pointer' }}>
+                        <label htmlFor="guardar-nueva-version-chk" style={{ fontWeight: 'bold', fontSize: '0.92rem', color: '#3D1F14', cursor: 'pointer' }}>
                           ☑️ Guardar como Nueva Versión (v{(plantillas.find(p => String(p.id) === editingTemplateId)?.version || 1) + 1}) y mantener respaldo del historial
                         </label>
                       </div>
@@ -7305,7 +7419,7 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
         .visitas-page-container {
           display: flex;
           flex-direction: column;
-          gap: var(--spacing-lg);
+          gap: 16px;
         }
 
         .tabs-header {
@@ -7318,34 +7432,230 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
         .tab-btn {
           background: none;
           border: none;
-          padding: 10px 20px;
-          font-size: 0.9rem;
-          font-weight: 600;
+          padding: 10px 18px;
+          font-size: 0.86rem;
+          font-weight: 700;
           color: var(--color-text-secondary);
           border-bottom: 3px solid transparent;
           cursor: pointer;
           transition: all var(--transition-fast);
+          white-space: nowrap;
         }
 
         .tab-btn:hover { color: var(--color-primary); }
         .tab-btn.active { color: var(--color-primary); border-bottom-color: var(--color-primary); }
 
+        .visitas-section-banner {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 14px;
+          padding: 16px 22px;
+          background: linear-gradient(135deg, #FDF8F3 0%, #FAF3EB 100%);
+          border: 1px solid #E8DDD4;
+          border-left: 4px solid #6B3A2A;
+          border-radius: 14px;
+          box-shadow: 0 2px 10px rgba(61, 31, 20, 0.04);
+        }
+
+        .visitas-section-banner-text {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          min-width: 0;
+          flex: 1;
+        }
+
+        .visitas-section-title-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .visitas-section-title {
+          margin: 0;
+          font-size: 1.25rem;
+          font-weight: 800;
+          color: #2C1810;
+          font-family: var(--font-display);
+        }
+
+        .visitas-section-count-pill {
+          display: inline-flex;
+          align-items: center;
+          padding: 3px 11px;
+          border-radius: 999px;
+          background: #F3E6D8;
+          color: #6B3A2A;
+          border: 1px solid #E2CEBA;
+          font-size: 0.74rem;
+          font-weight: 800;
+          letter-spacing: 0.2px;
+        }
+
+        .visitas-section-subtitle {
+          margin: 0;
+          font-size: 0.84rem;
+          color: #6B5B52;
+          line-height: 1.4;
+        }
+
+        .visitas-excel-export-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 16px;
+          border-radius: 10px;
+          background: #6B3A2A;
+          color: #FDF8F3;
+          font-size: 0.82rem;
+          font-weight: 700;
+          text-decoration: none;
+          border: 1px solid #4A2518;
+          box-shadow: 0 2px 8px rgba(61, 31, 20, 0.16);
+          transition: all 0.18s ease;
+          white-space: nowrap;
+        }
+
+        .visitas-excel-export-btn:hover {
+          background: #3D1F14;
+          transform: translateY(-1px);
+        }
+
+        .visitas-filter-zone {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          padding: 16px 20px;
+          background: #FAF5EF;
+          border-bottom: 1px solid #E8DDD4;
+        }
+
+        .visitas-filter-top-row {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+
+        .visitas-search-box {
+          position: relative;
+          flex: 1 1 260px;
+          min-width: 220px;
+        }
+
+        .visitas-search-icon {
+          position: absolute;
+          left: 12px;
+          top: 50%;
+          transform: translateY(-50%);
+          font-size: 0.88rem;
+          pointer-events: none;
+          opacity: 0.7;
+        }
+
+        .visitas-search-input {
+          width: 100%;
+          padding: 9px 12px 9px 36px !important;
+          font-size: 0.84rem !important;
+          background: #FFFFFF !important;
+          border: 1px solid #DFD0C3 !important;
+          border-radius: 10px !important;
+        }
+
+        .visitas-date-filters {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+
+        .visitas-date-field {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          background: #FFFFFF;
+          border: 1px solid #DFD0C3;
+          border-radius: 10px;
+          padding: 4px 10px;
+        }
+
+        .visitas-date-field label {
+          font-size: 0.72rem;
+          font-weight: 700;
+          color: #6B5B52;
+          text-transform: uppercase;
+          letter-spacing: 0.4px;
+        }
+
+        .visitas-date-input {
+          border: none !important;
+          background: transparent !important;
+          padding: 4px 2px !important;
+          font-size: 0.82rem !important;
+          color: #2C1810 !important;
+          outline: none !important;
+          box-shadow: none !important;
+        }
+
+        .visitas-clear-filters-btn {
+          padding: 8px 13px;
+          border-radius: 9px;
+          border: 1px solid #D9C3B0;
+          background: #F3E6D8;
+          color: #5C3020;
+          font-size: 0.78rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: background 0.15s ease;
+        }
+
+        .visitas-clear-filters-btn:hover {
+          background: #EAD6C0;
+        }
+
+        .visitas-area-chips-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+
+        .visitas-filter-label {
+          font-size: 0.72rem;
+          font-weight: 800;
+          color: #6B5B52;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          margin-right: 4px;
+        }
+
         .visitas-table {
           width: 100%;
           border-collapse: collapse;
           text-align: left;
-          font-size: 0.85rem;
+          font-size: 0.84rem;
         }
 
         .visitas-table th, .visitas-table td {
-          padding: 12px var(--spacing-md);
-          border-bottom: 1px solid var(--color-border-light);
+          padding: 13px 16px;
+          border-bottom: 1px solid #EFE6DD;
+          vertical-align: middle;
+        }
+
+        .visitas-table tbody tr:hover {
+          background-color: #FDF9F5;
         }
 
         .visitas-table th {
-          background-color: var(--color-bg-secondary);
-          color: var(--color-text-secondary);
-          font-weight: 600;
+          background-color: #F5EDE4;
+          color: #4A2518;
+          font-weight: 700;
+          font-size: 0.76rem;
+          text-transform: uppercase;
+          letter-spacing: 0.4px;
         }
 
         .table-responsive { overflow-x: auto; }
@@ -7357,23 +7667,142 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
           border-left: 4px solid #6B3A2A;
           padding-left: 8px;
           font-weight: 600;
+          color: #3D1F14;
         }
 
         .status-pill {
-          display: inline-block;
-          padding: 2px 8px;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 10px;
           border-radius: var(--radius-full);
-          font-size: 0.7rem;
-          font-weight: 600;
-          text-transform: uppercase;
+          font-size: 0.72rem;
+          font-weight: 700;
+          white-space: nowrap;
         }
 
-        .status-pill.pendiente { background-color: #DBEAFE; color: #1E40AF; }
-        .status-pill.en_progreso { background-color: #FEF3C7; color: #92400E; }
-        .status-pill.finalizada { background-color: #F3E8FF; color: #6B21A8; }
-        .status-pill.devuelta { background-color: #FEE2E2; color: #991B1B; }
-        .status-pill.completada { background-color: var(--color-green-bg); color: #166534; }
-        .status-pill.cerrada { background-color: #D1FAE5; color: #065F46; }
+        .status-pill.pendiente { background-color: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+        .status-pill.en_progreso { background-color: #FDE68A; color: #78350F; border: 1px solid #FCD34D; }
+        .status-pill.finalizada { background-color: #F5EDE4; color: #6B3A2A; border: 1px solid #DECDBB; }
+        .status-pill.devuelta { background-color: #FEE2E2; color: #991B1B; border: 1px solid #FECACA; }
+        .status-pill.completada { background-color: #DCFCE7; color: #166534; border: 1px solid #BBF7D0; }
+        .status-pill.cerrada { background-color: #E7E5E4; color: #44403C; border: 1px solid #D6D3D1; }
+
+        .visita-action-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+          padding: 6px 11px;
+          border-radius: 8px;
+          font-size: 0.76rem;
+          font-weight: 700;
+          cursor: pointer;
+          text-decoration: none;
+          transition: all 0.16s ease;
+          white-space: nowrap;
+          border: 1px solid transparent;
+        }
+
+        .visita-action-btn.primary {
+          background: #6B3A2A;
+          color: #FDF8F3;
+          border-color: #542C1F;
+        }
+        .visita-action-btn.primary:hover {
+          background: #3D1F14;
+        }
+
+        .visita-action-btn.secondary {
+          background: #FAF5EF;
+          color: #4A2518;
+          border-color: #DECDBB;
+        }
+        .visita-action-btn.secondary:hover {
+          background: #EFE4D8;
+        }
+
+        .visita-action-btn.warning {
+          background: #FEF3C7;
+          color: #92400E;
+          border-color: #FCD34D;
+        }
+        .visita-action-btn.warning:hover {
+          background: #FDE68A;
+        }
+
+        .visita-action-btn.excel {
+          background: #F0FDF4;
+          color: #166534;
+          border-color: #BBF7D0;
+        }
+        .visita-action-btn.excel:hover {
+          background: #DCFCE7;
+        }
+
+        .visita-action-btn.danger-icon {
+          background: #FEF2F2;
+          color: #991B1B;
+          border-color: #FECACA;
+          padding: 6px 8px;
+        }
+        .visita-action-btn.danger-icon:hover {
+          background: #FEE2E2;
+        }
+
+        .visitas-pagination-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+          padding: 14px 20px;
+          background: #FDF8F3;
+          border-top: 1px solid #E8DDD4;
+        }
+
+        .visitas-pagination-info {
+          font-size: 0.8rem;
+          color: #6B5B52;
+        }
+
+        .visitas-pagination-controls {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+
+        .visitas-page-btn {
+          padding: 6px 14px;
+          border-radius: 8px;
+          border: 1px solid #D9C8B8;
+          background: #FFFFFF;
+          color: #3D1F14;
+          font-size: 0.78rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+
+        .visitas-page-btn:hover:not(:disabled) {
+          background: #6B3A2A;
+          color: #FDF8F3;
+          border-color: #6B3A2A;
+        }
+
+        .visitas-page-btn:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+
+        .visitas-page-indicator {
+          font-size: 0.8rem;
+          color: #4A2518;
+        }
+
+        .mobile-only-cards {
+          display: none;
+        }
 
         .visita-form {
           display: flex;
@@ -7919,6 +8348,50 @@ Generado e impreso el ${new Date().toLocaleString('es-ES')}
 
           .desktop-only-table {
             display: none !important;
+          }
+
+          .mobile-only-cards {
+            display: flex !important;
+          }
+
+          .visitas-section-banner {
+            padding: 13px 15px;
+          }
+
+          .visitas-section-title {
+            font-size: 1.08rem;
+          }
+
+          .visitas-excel-export-btn {
+            width: 100%;
+            justify-content: center;
+          }
+
+          .visitas-section-banner-actions {
+            width: 100%;
+          }
+
+          .visitas-filter-zone {
+            padding: 13px 14px;
+          }
+
+          .visitas-date-filters {
+            width: 100%;
+          }
+
+          .visitas-date-field {
+            flex: 1 1 135px;
+          }
+
+          .visitas-pagination-bar {
+            flex-direction: column;
+            align-items: stretch;
+            text-align: center;
+            padding: 12px 14px;
+          }
+
+          .visitas-pagination-controls {
+            justify-content: space-between;
           }
           
           .desktop-only-inline {
