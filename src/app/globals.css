@@ -109,13 +109,12 @@ html {
 /* Escala de interfaz en computador equivalente a 85% de zoom del navegador.
    Evita tener que reducir el zoom manualmente. Solo escritorio. */
 @media (min-width: 1024px) {
-  html {
+  .app-layout {
     zoom: 0.85;
+    width: 100%;
+    min-height: 118vh;
   }
-  /* Compensa que 100vh se reduce con el zoom para mantener alturas completas */
-  body,
-  .app-layout,
-  .main-content {
+  .app-layout .main-content {
     min-height: 118vh;
   }
 }
