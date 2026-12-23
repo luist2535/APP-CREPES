@@ -897,7 +897,9 @@ export default function DashboardLayout({ children }) {
   const sections = [
     {
       id: 'inicio',
-      title: 'INICIO',
+      title: 'Inicio',
+      path: '/dashboard',
+      isDirectLink: true,
       icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -908,13 +910,7 @@ export default function DashboardLayout({ children }) {
         {
           name: 'Inicio',
           path: '/dashboard',
-          accessPath: '/dashboard',
-          icon: (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
-            </svg>
-          )
+          accessPath: '/dashboard'
         }
       ]
     },
@@ -1269,6 +1265,31 @@ export default function DashboardLayout({ children }) {
 
         <nav className="sidebar-nav" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {filteredSections.map((section) => {
+            if (section.isDirectLink) {
+              const isDirectActive = pathname === section.path;
+              return (
+                <Link
+                  key={section.id}
+                  href={section.path}
+                  scroll={false}
+                  className={`sidebar-link sidebar-category-btn sidebar-direct-link ${isDirectActive ? 'active' : ''}`}
+                  onClick={() => {
+                    setSidebarOpen(false);
+                    setActiveSidebarItem(section.title);
+                    if (typeof window !== 'undefined') {
+                      sessionStorage.setItem('crepes_active_sidebar_item', section.title);
+                    }
+                    setCurrentSearch('');
+                  }}
+                >
+                  <span className="sidebar-link-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', color: 'currentColor' }}>
+                    {section.icon}
+                  </span>
+                  <span className="sidebar-link-text sidebar-category-title">{section.title}</span>
+                </Link>
+              );
+            }
+
             const isSectionOpen = Boolean(openCategories[section.id]);
             const activeCategoryId = resolveSidebarCategory(pathname, currentSearch);
             const isSectionActive = activeCategoryId === section.id;
@@ -2272,6 +2293,12 @@ export default function DashboardLayout({ children }) {
         .sidebar-category-btn:hover {
           background: rgba(255, 255, 255, 0.08);
           color: #FDF8F3;
+        }
+        .sidebar-direct-link.active {
+          background: #6B3A2A;
+          color: #FDF8F3 !important;
+          border: 1px solid rgba(212, 168, 71, 0.35);
+          box-shadow: 0 2px 8px rgba(30, 14, 7, 0.32);
         }
         .sidebar-category-title {
           flex: 1;
