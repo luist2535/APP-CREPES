@@ -106,13 +106,18 @@ function computeTotals(items = [], moneda = 'Pesos', customLetras = '', calcOpts
 }
 
 function getNextNumeroOc(db) {
-  const rows = db.prepare('SELECT numero_oc FROM ordenes_compra').all();
-  let maxNum = 0;
+  const allRows = db.prepare('SELECT numero_oc FROM ordenes_compra').all();
   const existingSet = new Set();
-  for (const r of rows) {
+  for (const r of allRows) {
+    const raw = String(r.numero_oc || '').trim();
+    if (raw) existingSet.add(raw.toUpperCase());
+  }
+
+  const recentRows = db.prepare('SELECT numero_oc FROM ordenes_compra ORDER BY id DESC LIMIT 150').all();
+  let maxNum = 0;
+  for (const r of recentRows) {
     const raw = String(r.numero_oc || '').trim();
     if (!raw) continue;
-    existingSet.add(raw.toUpperCase());
     const m = raw.match(/^OC[-_\s]*0*(\d{1,6})$/i) || raw.match(/(\d{1,6})$/);
     if (m) {
       const n = parseInt(m[1], 10);
@@ -120,7 +125,7 @@ function getNextNumeroOc(db) {
     }
   }
   if (maxNum === 0) {
-    maxNum = rows.length;
+    maxNum = allRows.length;
   }
   let candidateNum = maxNum + 1;
   let candidate = `OC-${String(candidateNum).padStart(5, '0')}`;
