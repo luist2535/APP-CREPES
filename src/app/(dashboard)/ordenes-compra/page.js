@@ -216,7 +216,7 @@ export default function OrdenesCompraPage() {
 
   const loadMeta = useCallback(async () => {
     try {
-      const res = await fetch('/api/ordenes-compra?action=meta');
+      const res = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) {
         const errD = await res.json().catch(() => ({}));
         setApiError(errD.error || `Error ${res.status} cargando estadísticas de Órdenes de Compra`);
@@ -758,7 +758,7 @@ export default function OrdenesCompraPage() {
     if (!editingId && !isBorrador) {
       let freshNext = suggestedNextOc;
       try {
-        const r = await fetch('/api/ordenes-compra?action=meta');
+        const r = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
         if (r.ok) {
           const d = await r.json();
           if (d.nextNumeroOc) {
@@ -1096,7 +1096,7 @@ export default function OrdenesCompraPage() {
             onClick={async () => {
               if (!editingId) {
                 try {
-                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const r = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
                   const d = r.ok ? await r.json() : {};
                   if (d.nextNumeroOc) {
                     setSuggestedNextOc(d.nextNumeroOc);
@@ -1168,7 +1168,7 @@ export default function OrdenesCompraPage() {
                 type="button"
                 className="oc-btn oc-btn-primary"
                 onClick={async () => {
-                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const r = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
                   const d = r.ok ? await r.json() : {};
                   resetForm(d.nextNumeroOc || 'OC-02113');
                   setActiveTab('form');
@@ -1540,7 +1540,7 @@ export default function OrdenesCompraPage() {
                 type="button"
                 className="oc-btn oc-btn-primary"
                 onClick={async () => {
-                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const r = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
                   const d = r.ok ? await r.json() : {};
                   resetForm(d.nextNumeroOc || 'OC-02113');
                   setEstadoOc('borrador');
@@ -1884,7 +1884,7 @@ export default function OrdenesCompraPage() {
                 type="button"
                 className="oc-btn oc-btn-secondary"
                 onClick={async () => {
-                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const r = await fetch(`/api/ordenes-compra?action=meta&_t=${Date.now()}`, { cache: 'no-store' });
                   const d = r.ok ? await r.json() : {};
                   resetForm(d.nextNumeroOc || 'OC-02113');
                 }}
@@ -1907,7 +1907,7 @@ export default function OrdenesCompraPage() {
                 )}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {!editingId && canEditNumeroOc && numeroOc !== suggestedNextOc && (
+                {!editingId && canEditNumeroOc && numeroOcTouched && numeroOc.trim() !== suggestedNextOc && (
                   <button
                     type="button"
                     className="oc-btn-xs"

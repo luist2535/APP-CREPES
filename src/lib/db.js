@@ -487,6 +487,8 @@ function getDb() {
           seedTx();
           console.log(`✅ Auto-importadas ${(seedData.ordenes || []).length} órdenes y ${(seedData.proveedores || []).length} proveedores desde semilla Git.`);
         }
+        // Corregir dígito sobrante histórico en la pestaña 'OC 00899 COARDISEÑOS ' ('OC-008900' -> 'OC-00899B')
+        db.prepare("UPDATE ordenes_compra SET numero_oc = 'OC-00899B' WHERE numero_oc = 'OC-008900' AND hoja_origen LIKE 'OC 00899%'").run();
       } catch (seedErr) {
         console.error('Error auto-importando semilla de Órdenes de Compra:', seedErr);
       }
