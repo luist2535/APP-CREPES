@@ -100,6 +100,7 @@ const GRANULAR_MODULE_ACTIONS = {
   ordenes_compra: [
     { key: 'crear', label: 'Crear / emitir nuevas Órdenes de Compra' },
     { key: 'editar', label: 'Editar Órdenes de Compra existentes' },
+    { key: 'editar_numero_oc', label: 'Editar / personalizar el Número de Orden (No. Orden / consecutivo OC)' },
     { key: 'aprobar', label: 'Aprobar / marcar como Hecha y adjuntar firma' },
     { key: 'exportar_excel', label: 'Descargar formato oficial CP-F-CWB-01 (.xlsx)' },
     { key: 'gestionar_proveedores', label: 'Crear y editar proveedores en el directorio' },
@@ -161,7 +162,7 @@ function checkDefaultActionPermission(rolId, modulo, accion) {
     return [1, 2].includes(rolInt);
   }
 
-  const sensitiveActions = ['eliminar', 'eliminar_documentos', 'admin_carpetas', 'firmar_jefe'];
+  const sensitiveActions = ['eliminar', 'eliminar_documentos', 'admin_carpetas', 'firmar_jefe', 'editar_numero_oc'];
   if (sensitiveActions.includes(accion)) {
     return [1, 2, 3, 4, 5, 6, 7, 8, 9].includes(rolInt);
   }

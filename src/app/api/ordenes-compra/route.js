@@ -106,20 +106,29 @@ function computeTotals(items = [], moneda = 'Pesos', customLetras = '', calcOpts
 }
 
 function getNextNumeroOc(db) {
-  const rows = db.prepare('SELECT numero_oc FROM ordenes_compra ORDER BY id DESC LIMIT 80').all();
+  const rows = db.prepare('SELECT numero_oc FROM ordenes_compra').all();
   let maxNum = 0;
+  const existingSet = new Set();
   for (const r of rows) {
-    const m = String(r.numero_oc || '').match(/(\d{1,6})$/);
+    const raw = String(r.numero_oc || '').trim();
+    if (!raw) continue;
+    existingSet.add(raw.toUpperCase());
+    const m = raw.match(/^OC[-_\s]*0*(\d{1,6})$/i) || raw.match(/(\d{1,6})$/);
     if (m) {
       const n = parseInt(m[1], 10);
       if (n > maxNum && n < 900000) maxNum = n;
     }
   }
   if (maxNum === 0) {
-    const cnt = db.prepare('SELECT COUNT(*) as c FROM ordenes_compra').get()?.c || 0;
-    maxNum = cnt;
+    maxNum = rows.length;
   }
-  return `OC-${String(maxNum + 1).padStart(5, '0')}`;
+  let candidateNum = maxNum + 1;
+  let candidate = `OC-${String(candidateNum).padStart(5, '0')}`;
+  while (existingSet.has(candidate.toUpperCase())) {
+    candidateNum += 1;
+    candidate = `OC-${String(candidateNum).padStart(5, '0')}`;
+  }
+  return candidate;
 }
 
 function syncSupplierOnSave(db, info) {
@@ -202,7 +211,7 @@ function syncSupplierOnSave(db, info) {
 
 export async function GET(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { buildOrdenCompraWorkbook } = require('@/lib/ocExcelGenerator');
 
@@ -259,6 +268,7 @@ export async function GET(request) {
 
       return NextResponse.json({
         nextNumeroOc: getNextNumeroOc(db),
+        canEditNumeroOc: hasActionPermission(user, 'ordenes_compra', 'editar_numero_oc', db),
         proveedores,
         areas,
         pdvs,
@@ -504,6 +514,7 @@ export async function GET(request) {
       page,
       totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
       nextNumeroOc: getNextNumeroOc(db),
+      canEditNumeroOc: hasActionPermission(user, 'ordenes_compra', 'editar_numero_oc', db),
     });
   } catch (error) {
     console.error('Ordenes Compra GET error:', error);
@@ -513,7 +524,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -550,7 +561,20 @@ export async function POST(request) {
       body
     );
 
-    const numeroOc = String(body.numero_oc || '').trim() || getNextNumeroOc(db);
+    const suggestedNext = getNextNumeroOc(db);
+    const canEditNumero = hasActionPermission(user, 'ordenes_compra', 'editar_numero_oc', db);
+    const requestedNo = String(body.numero_oc || '').trim();
+    const numeroOc = (canEditNumero && requestedNo) ? requestedNo : suggestedNext;
+
+    const dup = db.prepare(
+      'SELECT id, proveedor_nombre FROM ordenes_compra WHERE UPPER(TRIM(numero_oc)) = UPPER(TRIM(?)) LIMIT 1'
+    ).get(numeroOc);
+    if (dup) {
+      return NextResponse.json(
+        { error: `El número de orden "${numeroOc}" ya existe (${dup.proveedor_nombre}). Usa el siguiente consecutivo (${suggestedNext}) u otro número disponible.` },
+        { status: 409 }
+      );
+    }
     const fechaPedido = String(body.fecha_pedido || new Date().toISOString().slice(0, 10));
     const anexos = Array.isArray(body.anexos) ? body.anexos : [];
 
@@ -657,7 +681,7 @@ export async function POST(request) {
 
 export async function PUT(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -675,6 +699,54 @@ export async function PUT(request) {
 
     const existing = db.prepare('SELECT * FROM ordenes_compra WHERE id = ?').get(id);
     if (!existing) return NextResponse.json({ error: 'Orden de compra no encontrada' }, { status: 404 });
+
+    if (body.only_numero_oc) {
+      if (!hasActionPermission(user, 'ordenes_compra', 'editar_numero_oc', db)) {
+        return NextResponse.json(
+          { error: 'Tu cargo no tiene permiso para editar el Número de Orden.' },
+          { status: 403 }
+        );
+      }
+      const nuevoNumero = String(body.numero_oc || '').trim();
+      if (!nuevoNumero) {
+        return NextResponse.json({ error: 'El Número de Orden no puede estar vacío.' }, { status: 400 });
+      }
+      const dup = db.prepare(
+        'SELECT id, proveedor_nombre FROM ordenes_compra WHERE UPPER(TRIM(numero_oc)) = UPPER(TRIM(?)) AND id != ? LIMIT 1'
+      ).get(nuevoNumero, id);
+      if (dup) {
+        return NextResponse.json(
+          { error: `El número "${nuevoNumero}" ya pertenece a otra orden (${dup.proveedor_nombre}).` },
+          { status: 409 }
+        );
+      }
+
+      db.prepare(`
+        UPDATE ordenes_compra
+        SET numero_oc = ?, updated_at = datetime('now', 'localtime')
+        WHERE id = ?
+      `).run(nuevoNumero, id);
+
+      if (existing.numero_oc !== nuevoNumero) {
+        logAudit({
+          user,
+          accion: 'Editar',
+          modulo: 'Órdenes de Compra',
+          descripcion: `Cambió Número de Orden de "${existing.numero_oc}" a "${nuevoNumero}" (${existing.proveedor_nombre})`,
+          registro_afectado: nuevoNumero,
+          datos_antes: { numero_oc: existing.numero_oc },
+          datos_despues: { numero_oc: nuevoNumero },
+          request,
+        });
+      }
+
+      return NextResponse.json({
+        id,
+        numero_oc: nuevoNumero,
+        nextNumeroOc: getNextNumeroOc(db),
+        message: `Número de orden actualizado a ${nuevoNumero}`,
+      });
+    }
 
     if (body.only_status) {
       const nextEstado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : existing.estado;
@@ -710,6 +782,27 @@ export async function PUT(request) {
     const anexos = Array.isArray(body.anexos) ? body.anexos : [];
     const estado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : existing.estado;
 
+    const requestedNo = String(body.numero_oc || existing.numero_oc).trim() || existing.numero_oc;
+    let finalNumeroOc = existing.numero_oc;
+    if (requestedNo !== existing.numero_oc) {
+      if (!hasActionPermission(user, 'ordenes_compra', 'editar_numero_oc', db)) {
+        return NextResponse.json(
+          { error: 'Tu cargo no tiene permiso para modificar el Número de Orden.' },
+          { status: 403 }
+        );
+      }
+      const dup = db.prepare(
+        'SELECT id, proveedor_nombre FROM ordenes_compra WHERE UPPER(TRIM(numero_oc)) = UPPER(TRIM(?)) AND id != ? LIMIT 1'
+      ).get(requestedNo, id);
+      if (dup) {
+        return NextResponse.json(
+          { error: `El número "${requestedNo}" ya pertenece a otra orden (${dup.proveedor_nombre}).` },
+          { status: 409 }
+        );
+      }
+      finalNumeroOc = requestedNo;
+    }
+
     db.prepare(`
       UPDATE ordenes_compra SET
         numero_oc = ?, proveedor_nombre = ?, proveedor_nit = ?, proveedor_direccion = ?, proveedor_telefono = ?,
@@ -724,7 +817,7 @@ export async function PUT(request) {
         updated_at = datetime('now', 'localtime')
       WHERE id = ?
     `).run(
-      String(body.numero_oc || existing.numero_oc).trim(),
+      finalNumeroOc,
       proveedorNombre.toUpperCase(),
       String(body.proveedor_nit || '').trim(),
       String(body.proveedor_direccion || '').trim(),

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { processSignatureImageFile, trimSignatureCanvas } from '@/lib/signatureUtils';
+import { checkClientActionPermission } from '@/lib/permissions-config';
 import OrdenesCompraReportes from '@/components/OrdenesCompraReportes';
 
 const UNIDADES = ['UND', 'CAJA', 'PAQ', 'KG', 'LT', 'MT', 'GLB', 'SERV', 'JGO', 'ROLLO', 'BOLSA', 'GAL'];
@@ -158,6 +159,11 @@ export default function OrdenesCompraPage() {
   const [selectedProvId, setSelectedProvId] = useState(null);
   const [provDropdownOpen, setProvDropdownOpen] = useState(false);
   const [numeroOc, setNumeroOc] = useState('OC-02113');
+  const [suggestedNextOc, setSuggestedNextOc] = useState('OC-02113');
+  const [serverCanEditNumeroOc, setServerCanEditNumeroOc] = useState(false);
+  const [numeroOcTouched, setNumeroOcTouched] = useState(false);
+  const [inlineEditOc, setInlineEditOc] = useState(null); // null | { id, value, saving }
+  const [confirmGenerateModal, setConfirmGenerateModal] = useState(null); // null | { downloadAfter, suggestedNext, chosenNumero }
   const [proveedorNombre, setProveedorNombre] = useState('');
   const [proveedorNit, setProveedorNit] = useState('');
   const [proveedorDireccion, setProveedorDireccion] = useState('');
@@ -221,7 +227,11 @@ export default function OrdenesCompraPage() {
       setAreasList(m.areas || []);
       setPdvsList(m.pdvs || []);
       if (m.kpis) setGlobalKpis(m.kpis);
-      if (!editingId && m.nextNumeroOc) setNumeroOc(m.nextNumeroOc);
+      if (typeof m.canEditNumeroOc === 'boolean') setServerCanEditNumeroOc(m.canEditNumeroOc);
+      if (m.nextNumeroOc) {
+        setSuggestedNextOc(m.nextNumeroOc);
+        if (!editingId && !numeroOcTouched) setNumeroOc(m.nextNumeroOc);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -271,6 +281,8 @@ export default function OrdenesCompraPage() {
       setOcSumFiltered(data.sumFiltered || 0);
       setOcPage(data.page || 1);
       setOcTotalPages(data.totalPages || 1);
+      if (typeof data.canEditNumeroOc === 'boolean') setServerCanEditNumeroOc(data.canEditNumeroOc);
+      if (data.nextNumeroOc) setSuggestedNextOc(data.nextNumeroOc);
       if (!ordenesInitRef.current) {
         ordenesInitRef.current = true;
         setOrdenesInitialized(true);
@@ -616,10 +628,52 @@ export default function OrdenesCompraPage() {
     setItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const canEditNumeroOc = useMemo(() => {
+    if (currentUser) {
+      return checkClientActionPermission(currentUser, 'ordenes_compra', 'editar_numero_oc');
+    }
+    return serverCanEditNumeroOc;
+  }, [currentUser, serverCanEditNumeroOc]);
+
+  const handleSaveInlineNumeroOc = async (ordenId) => {
+    if (!inlineEditOc || inlineEditOc.id !== ordenId) return;
+    const cleanVal = String(inlineEditOc.value || '').trim();
+    if (!cleanVal) {
+      showToast('error', 'El Número de Orden no puede quedar vacío.');
+      return;
+    }
+    setInlineEditOc((prev) => (prev ? { ...prev, saving: true } : null));
+    try {
+      const res = await fetch('/api/ordenes-compra', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ordenId, only_numero_oc: true, numero_oc: cleanVal }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo actualizar el número de orden');
+
+      setOrdenes((prev) => prev.map((o) => (o.id === ordenId ? { ...o, numero_oc: data.numero_oc } : o)));
+      setPendientesList((prev) => prev.map((o) => (o.id === ordenId ? { ...o, numero_oc: data.numero_oc } : o)));
+      if (previewOrden && previewOrden.id === ordenId) {
+        setPreviewOrden((prev) => (prev ? { ...prev, numero_oc: data.numero_oc } : null));
+      }
+      if (data.nextNumeroOc) {
+        setSuggestedNextOc(data.nextNumeroOc);
+        if (!editingId && !numeroOcTouched) setNumeroOc(data.nextNumeroOc);
+      }
+      setInlineEditOc(null);
+      showToast('success', data.message || `No. Orden actualizado a ${data.numero_oc}`);
+    } catch (err) {
+      setInlineEditOc((prev) => (prev ? { ...prev, saving: false } : null));
+      showToast('error', err.message);
+    }
+  };
+
   const resetForm = (nextNo) => {
     setEditingId(null);
     setSelectedProvId(null);
-    setNumeroOc(nextNo || numeroOc);
+    setNumeroOcTouched(false);
+    setNumeroOc(nextNo || suggestedNextOc || numeroOc);
     setProveedorNombre('');
     setProveedorNit('');
     setProveedorDireccion('');
@@ -651,10 +705,10 @@ export default function OrdenesCompraPage() {
     setEstadoOc('aprobada');
   };
 
-  const buildPayload = (overrideEstado = null) => ({
+  const buildPayload = (overrideEstado = null, overrideNumeroOc = null) => ({
     ...(editingId ? { id: editingId } : {}),
     proveedor_id: selectedProvId,
-    numero_oc: numeroOc,
+    numero_oc: overrideNumeroOc !== null ? overrideNumeroOc : numeroOc,
     proveedor_nombre: proveedorNombre,
     proveedor_nit: proveedorNit,
     proveedor_direccion: proveedorDireccion,
@@ -686,7 +740,7 @@ export default function OrdenesCompraPage() {
     estado: overrideEstado || estadoOc,
   });
 
-  const handleSave = async (downloadAfter = false, overrideEstado = null) => {
+  const requestGenerateOrSave = async (downloadAfter = false, overrideEstado = null) => {
     const targetEstado = overrideEstado || estadoOc;
     const isBorrador = targetEstado === 'borrador';
 
@@ -700,23 +754,74 @@ export default function OrdenesCompraPage() {
       return;
     }
 
+    // Al generar una nueva orden definitiva, mostrar el número siguiente sugerido (y permitir cambiarlo si tiene permiso)
+    if (!editingId && !isBorrador) {
+      let freshNext = suggestedNextOc;
+      try {
+        const r = await fetch('/api/ordenes-compra?action=meta');
+        if (r.ok) {
+          const d = await r.json();
+          if (d.nextNumeroOc) {
+            freshNext = d.nextNumeroOc;
+            setSuggestedNextOc(d.nextNumeroOc);
+          }
+        }
+      } catch {}
+
+      const initialChosen = (canEditNumeroOc && numeroOcTouched && numeroOc.trim())
+        ? numeroOc.trim()
+        : freshNext;
+
+      setConfirmGenerateModal({
+        downloadAfter,
+        targetEstado,
+        suggestedNext: freshNext,
+        chosenNumero: initialChosen,
+      });
+      return;
+    }
+
+    await handleSave(downloadAfter, overrideEstado, null);
+  };
+
+  const handleSave = async (downloadAfter = false, overrideEstado = null, confirmedNumeroOc = null) => {
+    const targetEstado = overrideEstado || estadoOc;
+    const isBorrador = targetEstado === 'borrador';
+    const effectiveNo = confirmedNumeroOc !== null ? String(confirmedNumeroOc).trim() : numeroOc;
+
+    if (!isBorrador && !proveedorNombre.trim()) {
+      showToast('error', 'Por favor ingresa el nombre del proveedor (Señores).');
+      return;
+    }
+    const validItems = items.filter((i) => String(i.descripcion || '').trim() !== '');
+    if (!isBorrador && validItems.length === 0) {
+      showToast('error', 'Agrega al menos un ítem con su descripción.');
+      return;
+    }
+    if (!effectiveNo) {
+      showToast('error', 'Ingresa un Número de Orden válido.');
+      return;
+    }
+
     setSaving(true);
     try {
       const method = editingId ? 'PUT' : 'POST';
       const res = await fetch('/api/ordenes-compra', {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload(targetEstado)),
+        body: JSON.stringify(buildPayload(targetEstado, effectiveNo)),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo guardar la orden');
 
+      setConfirmGenerateModal(null);
       const savedId = editingId || data.id;
+      const savedNum = data.numero_oc || effectiveNo;
       showToast(
         'success',
         isBorrador
-          ? `Orden ${numeroOc} guardada en Seguimiento / Pendientes para continuar después`
-          : (data.message || 'Orden de compra guardada correctamente')
+          ? `Orden ${savedNum} guardada en Seguimiento / Pendientes para continuar después`
+          : (data.message || `Orden ${savedNum} guardada correctamente`)
       );
 
       if (downloadAfter && savedId) {
@@ -757,13 +862,16 @@ export default function OrdenesCompraPage() {
 
       if (asDuplicate) {
         setEditingId(null);
+        setNumeroOcTouched(false);
         const metaRes = await fetch('/api/ordenes-compra?action=meta');
         const metaData = metaRes.ok ? await metaRes.json() : {};
+        if (metaData.nextNumeroOc) setSuggestedNextOc(metaData.nextNumeroOc);
         setNumeroOc(metaData.nextNumeroOc || 'OC-02113');
         setFechaPedido(todayStr);
         setEstadoOc('aprobada');
       } else {
         setEditingId(o.id);
+        setNumeroOcTouched(false);
         setNumeroOc(o.numero_oc);
         setFechaPedido(o.fecha_pedido || todayStr);
         setEstadoOc(o.estado || 'aprobada');
@@ -985,7 +1093,19 @@ export default function OrdenesCompraPage() {
           <button
             type="button"
             className={`oc-btn ${activeTab === 'form' ? 'oc-btn-gold' : 'oc-btn-outline-light'}`}
-            onClick={() => changeOcTab('form')}
+            onClick={async () => {
+              if (!editingId) {
+                try {
+                  const r = await fetch('/api/ordenes-compra?action=meta');
+                  const d = r.ok ? await r.json() : {};
+                  if (d.nextNumeroOc) {
+                    setSuggestedNextOc(d.nextNumeroOc);
+                    if (!numeroOcTouched) setNumeroOc(d.nextNumeroOc);
+                  }
+                } catch {}
+              }
+              changeOcTab('form');
+            }}
           >
             {editingId ? `✏️ Editando ${numeroOc}` : '➕ Nueva Orden'}
           </button>
@@ -1229,12 +1349,61 @@ export default function OrdenesCompraPage() {
                       return (
                         <tr key={o.id}>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <strong
-                              style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
-                              onClick={() => openPreview(o.id)}
-                            >
-                              {o.numero_oc}
-                            </strong>
+                            {inlineEditOc?.id === o.id ? (
+                              <div className="oc-inline-no-edit" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="text"
+                                  value={inlineEditOc.value}
+                                  autoFocus
+                                  disabled={inlineEditOc.saving}
+                                  onChange={(e) => setInlineEditOc((prev) => ({ ...prev, value: e.target.value }))}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') { e.preventDefault(); handleSaveInlineNumeroOc(o.id); }
+                                    if (e.key === 'Escape') setInlineEditOc(null);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="oc-inline-save"
+                                  disabled={inlineEditOc.saving}
+                                  title="Guardar nuevo número de orden"
+                                  onClick={() => handleSaveInlineNumeroOc(o.id)}
+                                >
+                                  ✔
+                                </button>
+                                <button
+                                  type="button"
+                                  className="oc-inline-cancel"
+                                  disabled={inlineEditOc.saving}
+                                  title="Cancelar"
+                                  onClick={() => setInlineEditOc(null)}
+                                >
+                                  ✖
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                <strong
+                                  style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
+                                  onClick={() => openPreview(o.id)}
+                                >
+                                  {o.numero_oc}
+                                </strong>
+                                {canEditNumeroOc && (
+                                  <button
+                                    type="button"
+                                    className="oc-edit-no-icon"
+                                    title="Editar Número de Orden"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setInlineEditOc({ id: o.id, value: o.numero_oc, saving: false });
+                                    }}
+                                  >
+                                    ✏️
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             {o.hoja_origen && (
                               <div className="oc-mini-money" title="Pestaña original del Excel">{o.hoja_origen}</div>
                             )}
@@ -1416,12 +1585,59 @@ export default function OrdenesCompraPage() {
                       return (
                         <tr key={o.id}>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <strong
-                              style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
-                              onClick={() => loadOrdenIntoForm(o.id, false)}
-                            >
-                              {o.numero_oc}
-                            </strong>
+                            {inlineEditOc?.id === o.id ? (
+                              <div className="oc-inline-no-edit" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="text"
+                                  value={inlineEditOc.value}
+                                  autoFocus
+                                  disabled={inlineEditOc.saving}
+                                  onChange={(e) => setInlineEditOc((prev) => ({ ...prev, value: e.target.value }))}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') { e.preventDefault(); handleSaveInlineNumeroOc(o.id); }
+                                    if (e.key === 'Escape') setInlineEditOc(null);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="oc-inline-save"
+                                  disabled={inlineEditOc.saving}
+                                  onClick={() => handleSaveInlineNumeroOc(o.id)}
+                                >
+                                  ✔
+                                </button>
+                                <button
+                                  type="button"
+                                  className="oc-inline-cancel"
+                                  disabled={inlineEditOc.saving}
+                                  onClick={() => setInlineEditOc(null)}
+                                >
+                                  ✖
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                <strong
+                                  style={{ color: '#6B3A2A', cursor: 'pointer', textDecoration: 'underline' }}
+                                  onClick={() => loadOrdenIntoForm(o.id, false)}
+                                >
+                                  {o.numero_oc}
+                                </strong>
+                                {canEditNumeroOc && (
+                                  <button
+                                    type="button"
+                                    className="oc-edit-no-icon"
+                                    title="Editar Número de Orden"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setInlineEditOc({ id: o.id, value: o.numero_oc, saving: false });
+                                    }}
+                                  >
+                                    ✏️
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td>
                             <span className="oc-status-pill" style={{ background: st.bg, color: st.color }}>
@@ -1680,16 +1896,45 @@ export default function OrdenesCompraPage() {
 
           {/* SECCIÓN 1: PROVEEDOR CON BUSCADOR INTERACTIVO */}
           <section className="oc-card">
-            <div className="oc-card-head">
-              <h2>1. Datos del Proveedor y Condiciones de Compra</h2>
-              <div className="oc-no-pill">
-                <span>ORDEN No.</span>
-                <input
-                  type="text"
-                  value={numeroOc}
-                  onChange={(e) => setNumeroOc(e.target.value)}
-                  aria-label="Número de Orden de Compra"
-                />
+            <div className="oc-card-head" style={{ flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h2>1. Datos del Proveedor y Condiciones de Compra</h2>
+                {!editingId && (
+                  <span style={{ fontSize: '0.77rem', color: '#6B5B52' }}>
+                    Siguiente consecutivo automático: <strong style={{ color: '#3D1F14' }}>{suggestedNextOc}</strong>
+                    {canEditNumeroOc ? ' (puedes conservarlo o cambiarlo)' : ' (asignado automáticamente)'}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {!editingId && canEditNumeroOc && numeroOc !== suggestedNextOc && (
+                  <button
+                    type="button"
+                    className="oc-btn-xs"
+                    title={`Restablecer al siguiente consecutivo (${suggestedNextOc})`}
+                    onClick={() => {
+                      setNumeroOc(suggestedNextOc);
+                      setNumeroOcTouched(false);
+                    }}
+                  >
+                    ↺ Usar siguiente ({suggestedNextOc})
+                  </button>
+                )}
+                <div className="oc-no-pill" title={canEditNumeroOc ? 'Tu rol tiene permiso para editar el Número de Orden' : 'Solo roles autorizados pueden modificar el Número de Orden'}>
+                  <span>{canEditNumeroOc ? '✏️ ORDEN No.' : '🔒 ORDEN No.'}</span>
+                  <input
+                    type="text"
+                    value={numeroOc}
+                    readOnly={!canEditNumeroOc}
+                    onChange={(e) => {
+                      if (!canEditNumeroOc) return;
+                      setNumeroOc(e.target.value);
+                      setNumeroOcTouched(true);
+                    }}
+                    style={!canEditNumeroOc ? { cursor: 'not-allowed', opacity: 0.85 } : undefined}
+                    aria-label="Número de Orden de Compra"
+                  />
+                </div>
               </div>
             </div>
 
@@ -2371,7 +2616,7 @@ export default function OrdenesCompraPage() {
                 type="button"
                 className="oc-btn oc-btn-primary"
                 disabled={saving}
-                onClick={() => handleSave(false)}
+                onClick={() => requestGenerateOrSave(false)}
               >
                 {saving ? 'Guardando...' : editingId ? '💾 Actualizar Orden' : '💾 Guardar Orden'}
               </button>
@@ -2379,10 +2624,118 @@ export default function OrdenesCompraPage() {
                 type="button"
                 className="oc-btn oc-btn-excel"
                 disabled={saving}
-                onClick={() => handleSave(true)}
+                onClick={() => requestGenerateOrSave(true)}
               >
                 {saving ? 'Generando...' : '📗 Guardar y Descargar Excel (.xlsx)'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== MODAL CONFIRMACIÓN DE NÚMERO DE ORDEN AL GENERAR ===================== */}
+      {confirmGenerateModal && (
+        <div className="oc-modal-backdrop" onClick={() => !saving && setConfirmGenerateModal(null)}>
+          <div className="oc-modal-card" style={{ maxWidth: '470px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="oc-card-head">
+              <h2>🔢 Confirmar Número de Orden</h2>
+              <button
+                type="button"
+                className="oc-close-btn"
+                disabled={saving}
+                onClick={() => setConfirmGenerateModal(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="oc-card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ background: '#FAF5EF', border: '1px solid #E5D7C7', borderRadius: '12px', padding: '12px 14px', fontSize: '0.85rem', color: '#3D1F14' }}>
+                <div>
+                  Siguiente número de orden consecutivo: <strong style={{ fontSize: '0.98rem', color: '#6B3A2A' }}>{confirmGenerateModal.suggestedNext}</strong>
+                </div>
+                <div style={{ marginTop: '4px', fontSize: '0.78rem', color: '#6B5B52' }}>
+                  Proveedor: <strong>{proveedorNombre || '—'}</strong> · Total: <strong>{fmtMoney(totales.total, moneda)}</strong>
+                </div>
+              </div>
+
+              <div className="oc-field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                  <label style={{ marginBottom: 0 }}>
+                    {canEditNumeroOc ? 'Número de Orden a generar (puedes cambiarlo si lo requieres)' : 'Número de Orden asignado'}
+                  </label>
+                  {canEditNumeroOc && confirmGenerateModal.chosenNumero !== confirmGenerateModal.suggestedNext && (
+                    <button
+                      type="button"
+                      className="oc-btn-xs"
+                      onClick={() =>
+                        setConfirmGenerateModal((prev) => ({ ...prev, chosenNumero: prev.suggestedNext }))
+                      }
+                    >
+                      ↺ Usar {confirmGenerateModal.suggestedNext}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={confirmGenerateModal.chosenNumero}
+                  readOnly={!canEditNumeroOc}
+                  autoFocus={canEditNumeroOc}
+                  onChange={(e) => {
+                    if (!canEditNumeroOc) return;
+                    const val = e.target.value;
+                    setConfirmGenerateModal((prev) => ({ ...prev, chosenNumero: val }));
+                    setNumeroOc(val);
+                    setNumeroOcTouched(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !saving) {
+                      e.preventDefault();
+                      handleSave(confirmGenerateModal.downloadAfter, confirmGenerateModal.targetEstado, confirmGenerateModal.chosenNumero);
+                    }
+                  }}
+                  style={{
+                    fontSize: '1.08rem',
+                    fontWeight: 800,
+                    color: '#3D1F14',
+                    letterSpacing: '0.03em',
+                    background: canEditNumeroOc ? '#FFFFFF' : '#F5EFE8',
+                  }}
+                />
+                {!canEditNumeroOc && (
+                  <small style={{ color: '#7A6A60', fontSize: '0.75rem', marginTop: '4px', display: 'block' }}>
+                    🔒 Solo los cargos con el permiso &ldquo;Editar Número de Orden&rdquo; pueden personalizar el consecutivo.
+                  </small>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  className="oc-btn oc-btn-secondary"
+                  disabled={saving}
+                  onClick={() => setConfirmGenerateModal(null)}
+                >
+                  Volver
+                </button>
+                <button
+                  type="button"
+                  className={`oc-btn ${confirmGenerateModal.downloadAfter ? 'oc-btn-excel' : 'oc-btn-primary'}`}
+                  disabled={saving || !String(confirmGenerateModal.chosenNumero || '').trim()}
+                  onClick={() =>
+                    handleSave(
+                      confirmGenerateModal.downloadAfter,
+                      confirmGenerateModal.targetEstado,
+                      confirmGenerateModal.chosenNumero
+                    )
+                  }
+                >
+                  {saving
+                    ? 'Generando...'
+                    : confirmGenerateModal.downloadAfter
+                    ? `📗 Generar ${confirmGenerateModal.chosenNumero} y Excel`
+                    : `✅ Confirmar y Generar ${confirmGenerateModal.chosenNumero}`}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2821,6 +3174,54 @@ export default function OrdenesCompraPage() {
         }
         .oc-toast-ok { background: #166534; color: #fff; }
         .oc-toast-err { background: #991B1B; color: #fff; }
+
+        .oc-edit-no-icon {
+          border: 1px solid #E5D7C7;
+          background: #FAF5EF;
+          color: #6B3A2A;
+          border-radius: 6px;
+          padding: 1px 5px;
+          font-size: 0.72rem;
+          cursor: pointer;
+          line-height: 1.2;
+          opacity: 0.82;
+          transition: all 0.14s ease;
+        }
+        .oc-edit-no-icon:hover {
+          opacity: 1;
+          background: #EFE3D3;
+          border-color: #C9B29B;
+        }
+        .oc-inline-no-edit {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+        }
+        .oc-inline-no-edit input {
+          width: 108px;
+          padding: 4px 7px;
+          border: 1.5px solid #6B3A2A;
+          border-radius: 7px;
+          font-size: 0.82rem;
+          font-weight: 700;
+          color: #2C1810;
+          background: #FFFDF9;
+        }
+        .oc-inline-save,
+        .oc-inline-cancel {
+          border: none;
+          border-radius: 6px;
+          width: 24px;
+          height: 24px;
+          font-size: 0.75rem;
+          font-weight: 800;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .oc-inline-save { background: #166534; color: #fff; }
+        .oc-inline-cancel { background: #E7E0D8; color: #3D1F14; }
 
         .oc-hero {
           background: linear-gradient(135deg, #3D1F14 0%, #5C3322 100%);
