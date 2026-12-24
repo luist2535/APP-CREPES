@@ -8,7 +8,7 @@ import Excel from 'exceljs';
 // ============================================
 export async function GET(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
@@ -43,11 +43,14 @@ export async function GET(request) {
 
       // If download requested, generate Excel
       if (action === 'download') {
+        if (!hasActionPermission(user, 'actas_entrega', 'exportar_excel', db)) {
+          return NextResponse.json({ error: 'Tu cargo no tiene permiso para exportar Actas de Entrega a Excel.' }, { status: 403 });
+        }
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
           accion: 'Exportar',
-          modulo: 'Equipos',
+          modulo: 'Actas de Entrega',
           descripcion: `Descargó Excel de Acta de Entrega #${acta.id} (Receptor: ${acta.quien_recibe})`,
           registro_afectado: `ACTA-${acta.id}`,
           request
@@ -103,14 +106,14 @@ export async function GET(request) {
 // ============================================
 export async function POST(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'actas_entrega', db)) {
+    if (!hasPermission(user, 'actas_entrega', db) || !hasActionPermission(user, 'actas_entrega', 'crear', db)) {
       return NextResponse.json({ error: 'No tienes permisos para crear Actas de Entrega' }, { status: 403 });
     }
     const body = await request.json();
@@ -155,7 +158,7 @@ export async function POST(request) {
     logAudit({
       user,
       accion: 'Crear',
-      modulo: 'Equipos',
+      modulo: 'Actas de Entrega',
       descripcion: `Creó Acta de Entrega #${newActaId} para ${quienRecibe} (${ciudad || 'Sin ciudad'})`,
       registro_afectado: `ACTA-${newActaId}`,
       datos_despues: { id: newActaId, quien_recibe: quienRecibe, cedula, cargo, area, ciudad, cantidad_equipos: equipos.length },
@@ -177,7 +180,7 @@ export async function POST(request) {
 // ============================================
 export async function PUT(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
@@ -220,7 +223,7 @@ export async function PUT(request) {
     logAudit({
       user,
       accion: 'Aprobar',
-      modulo: 'Equipos',
+      modulo: 'Actas de Entrega',
       descripcion: `Firmó digitalmente el Acta de Entrega #${id} (Entregado por: ${nombreEntrega || user.nombre})`,
       registro_afectado: `ACTA-${id}`,
       datos_antes: { estado: acta.estado },
@@ -255,9 +258,9 @@ export async function DELETE(request) {
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
 
     const prevActa = db.prepare('SELECT id, quien_recibe, cedula_recibe, ciudad, estado, creado_por FROM actas_entrega WHERE id = ?').get(parseInt(id));
-    const canDeleteActa = [1, 2, 4, 9].includes(parseInt(user.rol_id)) || prevActa?.creado_por === user.id || hasActionPermission(user, 'equipos', 'eliminar', db);
+    const canDeleteActa = prevActa?.creado_por === user.id || hasActionPermission(user, 'actas_entrega', 'eliminar', db);
     if (!canDeleteActa) {
-      return NextResponse.json({ error: 'Solo jefes o el creador pueden eliminar actas de entrega' }, { status: 403 });
+      return NextResponse.json({ error: 'Tu cargo no tiene permisos para eliminar actas de entrega de otros usuarios' }, { status: 403 });
     }
     db.prepare('DELETE FROM actas_entrega WHERE id = ?').run(parseInt(id));
 
@@ -265,7 +268,7 @@ export async function DELETE(request) {
     logAudit({
       user,
       accion: 'Eliminar',
-      modulo: 'Equipos',
+      modulo: 'Actas de Entrega',
       descripcion: `Eliminó el Acta de Entrega #${id}${prevActa ? ` (${prevActa.quien_recibe})` : ''}`,
       registro_afectado: `ACTA-${id}`,
       datos_antes: prevActa || { id: parseInt(id) },

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-const { getUserFromRequest } = require('@/lib/auth');
+const { getUserFromRequest, hasActionPermission } = require('@/lib/auth');
+const { getDb } = require('@/lib/db');
 const { buildCalidadAnalytics } = require('@/lib/calidadAnalytics');
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,11 @@ export async function GET(request) {
     const user = getUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+    }
+
+    const db = getDb();
+    if (!hasActionPermission(user, 'reportes', 'calidad_avanzado', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permiso para consultar la Analítica Avanzada de Calidad.' }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);

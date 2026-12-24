@@ -13,7 +13,7 @@ function getRelayConfig() {
 // ============================================
 export async function POST(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -21,8 +21,8 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'actas_entrega', db)) {
-      return NextResponse.json({ error: 'No tienes permisos para gestionar Actas de Entrega' }, { status: 403 });
+    if (!hasPermission(user, 'actas_entrega', db) || !hasActionPermission(user, 'actas_entrega', 'firmar_remoto', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permisos para generar enlaces de firma remota' }, { status: 403 });
     }
 
     const { portalUrl, secret } = getRelayConfig();
@@ -123,7 +123,7 @@ export async function POST(request) {
     logAudit({
       user,
       accion: 'Actualizar',
-      modulo: 'Equipos',
+      modulo: 'Actas de Entrega',
       descripcion: `Generó enlace de firma remota (${role === 'entrega' ? 'Quien Entrega' : 'Quien Recibe'}) para Acta #${actaId}`,
       registro_afectado: `ACTA-${actaId}`,
       request,
@@ -276,7 +276,7 @@ export async function GET(request) {
         logAudit({
           user,
           accion: 'Actualizar',
-          modulo: 'Equipos',
+          modulo: 'Actas de Entrega',
           descripcion: `Sincronizó firma remota (${job.role === 'entrega' ? 'Quien Entrega' : 'Quien Recibe'}) para Acta #${job.acta.id}`,
           registro_afectado: `ACTA-${job.acta.id}`,
           request,

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
 import { decrypt } from '@/lib/security';
+import { logAudit } from '@/lib/audit';
 import nodemailer from 'nodemailer';
 
 export const dynamic = 'force-dynamic';
@@ -9,14 +10,17 @@ export const dynamic = 'force-dynamic';
 export async function POST(request) {
   try {
     const user = getUserFromRequest(request);
-    if (!user || parseInt(user.rol_id) !== 1) {
-      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Administrador' }, { status: 403 });
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const body = await request.json().catch(() => ({}));
     const targetEmail = body.email || user.email || 'luistapias432@gmail.com';
 
     const db = getDb();
+    if (!hasPermission(user, 'admin', db)) {
+      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Configuración del Sistema' }, { status: 403 });
+    }
     const configRows = db.prepare("SELECT * FROM configuraciones").all();
 
     let host = process.env.SMTP_HOST || 'smtp.gmail.com';
@@ -90,6 +94,14 @@ export async function POST(request) {
         });
         const relayData = await relayRes.json().catch(() => ({}));
         if (relayRes.ok && relayData.ok) {
+          logAudit({
+            user,
+            accion: 'Editar',
+            modulo: 'Administración',
+            descripcion: `Envió correo de prueba SMTP vía relay HTTPS a ${targetEmail}`,
+            registro_afectado: 'CFG-SMTP',
+            request
+          });
           return NextResponse.json({
             success: true,
             message: `¡Correo de prueba enviado vía Netlify HTTPS a ${targetEmail}! Revisa tu bandeja de entrada o spam.`,
@@ -141,6 +153,15 @@ export async function POST(request) {
       to: targetEmail,
       subject: '🧪 Prueba de Notificación — Crepes en Punto',
       html: htmlBody
+    });
+
+    logAudit({
+      user,
+      accion: 'Editar',
+      modulo: 'Administración',
+      descripcion: `Envió correo de prueba SMTP directo (${host}:${port}) a ${targetEmail}`,
+      registro_afectado: 'CFG-SMTP',
+      request
     });
 
     return NextResponse.json({

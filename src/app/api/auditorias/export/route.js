@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest, hasPermission } from '@/lib/auth';
+import { getUserFromRequest, hasActionPermission } from '@/lib/auth';
 import { logAudit, buildChangeList, buildChangeSummary } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -28,9 +28,9 @@ export async function GET(request) {
     }
 
     const db = getDb();
-    const canExport = parseInt(user.rol_id) === 1 || parseInt(user.rol_id) === 9 || hasPermission(user, 'auditoria', db);
+    const canExport = hasActionPermission(user, 'auditoria', 'exportar', db);
     if (!canExport) {
-      return NextResponse.json({ error: 'No autorizado para exportar la bitácora' }, { status: 403 });
+      return NextResponse.json({ error: 'Tu cargo no tiene permiso para exportar la bitácora' }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);
@@ -48,18 +48,29 @@ export async function GET(request) {
     const params = [];
 
     if (search) {
+      const cleanNumeric = search.replace(/^(LOG-|ARC-)/i, '').replace(/^0+/, '');
       const like = `%${search}%`;
-      clauses.push('(LOWER(usuario) LIKE LOWER(?) OR LOWER(descripcion) LIKE LOWER(?) OR LOWER(COALESCE(registro_afectado, "")) LIKE LOWER(?) OR LOWER(COALESCE(ip, "")) LIKE LOWER(?) OR LOWER(COALESCE(datos_antes, "")) LIKE LOWER(?) OR LOWER(COALESCE(datos_despues, "")) LIKE LOWER(?))');
-      params.push(like, like, like, like, like, like);
+      clauses.push(`(
+        LOWER(usuario) LIKE LOWER(?)
+        OR LOWER(descripcion) LIKE LOWER(?)
+        OR LOWER(COALESCE(registro_afectado, '')) LIKE LOWER(?)
+        OR LOWER(COALESCE(ip, '')) LIKE LOWER(?)
+        OR LOWER(modulo) LIKE LOWER(?)
+        OR LOWER(COALESCE(datos_antes, '')) LIKE LOWER(?)
+        OR LOWER(COALESCE(datos_despues, '')) LIKE LOWER(?)
+        OR (? != '' AND CAST(id AS TEXT) = ?)
+      )`);
+      params.push(like, like, like, like, like, like, like, cleanNumeric, cleanNumeric);
     }
     if (accion) { clauses.push('accion = ?'); params.push(accion); }
     if (modulo) { clauses.push('modulo = ?'); params.push(modulo); }
     if (usuario) { clauses.push('usuario = ?'); params.push(usuario); }
     if (severidad) { clauses.push("COALESCE(severidad, 'info') = ?"); params.push(severidad); }
     if (quickFilter === 'hoy') clauses.push("DATE(fecha) = DATE('now', 'localtime')");
-    else if (quickFilter === 'criticos') clauses.push("(COALESCE(severidad, 'info') = 'critico' OR accion IN ('Eliminar', 'Rechazar', 'Login Fallido'))");
-    else if (quickFilter === 'sistemas') clauses.push("(modulo IN ('Sistemas', 'Equipos', 'Solicitudes', 'Roles y Permisos') OR registro_afectado LIKE 'ST-%' OR registro_afectado LIKE 'EQ-%' OR registro_afectado LIKE 'ACTA-%' OR registro_afectado LIKE 'TK-%' OR registro_afectado LIKE 'INC-%')");
+    else if (quickFilter === 'criticos') clauses.push("(COALESCE(severidad, 'info') = 'critico' OR accion IN ('Eliminar', 'Rechazar', 'Login Fallido', 'DELETE USER', 'FORCE DELETE USER'))");
+    else if (quickFilter === 'sistemas') clauses.push("(modulo IN ('Sistemas', 'Equipos', 'Actas de Entrega', 'Solicitudes', 'Roles y Permisos') OR registro_afectado LIKE 'ST-%' OR registro_afectado LIKE 'EQ-%' OR registro_afectado LIKE 'ACTA-%' OR registro_afectado LIKE 'TK-%' OR registro_afectado LIKE 'INC-%')");
     else if (quickFilter === 'mantenimiento') clauses.push("(modulo = 'Mantenimiento' OR registro_afectado LIKE 'MT-%')");
+    else if (quickFilter === 'compras') clauses.push("(modulo = 'Órdenes de Compra' OR registro_afectado LIKE 'OC-%' OR registro_afectado LIKE 'PROV-%')");
     else if (quickFilter === 'auth') clauses.push("modulo = 'Autenticación'");
     else if (quickFilter === 'cambios') clauses.push('(datos_antes IS NOT NULL OR datos_despues IS NOT NULL)');
 
@@ -236,8 +247,8 @@ export async function GET(request) {
         sevCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
         sevCell.font = { bold: true, color: { argb: 'FF92400E' } };
       } else {
-        sevCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
-        sevCell.font = { bold: true, color: { argb: 'FF1D4ED8' } };
+        sevCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF5EF' } };
+        sevCell.font = { bold: true, color: { argb: 'FF6B3A2A' } };
       }
       sevCell.alignment = { horizontal: 'center', vertical: 'middle' };
     });

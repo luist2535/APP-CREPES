@@ -559,10 +559,14 @@ function getDb() {
       console.error('Error auto-importando activos fijos de Logika:', e);
     }
 
-    // Limpieza de caracteres '|' heredados en auditoría de permisos y usuarios
+    // Limpieza de caracteres '|' heredados en auditoría de permisos y usuarios y verificación de rol #8 (Administración y Compras)
     try {
       db.prepare("UPDATE roles_permisos_adicionales SET otorgado_por = TRIM(REPLACE(otorgado_por, '|', '')) WHERE otorgado_por LIKE '%|%'").run();
       db.prepare("UPDATE users SET nombre = TRIM(REPLACE(nombre, '|', '')) WHERE nombre LIKE '%|%'").run();
+      db.prepare(`
+        INSERT OR IGNORE INTO roles (id, nombre, descripcion, permisos, activo)
+        VALUES (8, 'Administración y Compras', 'Gestión administrativa, órdenes de compra, proveedores y reportes financieros', '{}', 1)
+      `).run();
     } catch (e) {}
   }
   return db;

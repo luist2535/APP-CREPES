@@ -28,7 +28,6 @@ const MODULE_DEFINITIONS = [
   { key: 'sistemas', nombre: 'Sistemas y Soporte TI (ST)', icon: '💻', desc: 'Gestión de tickets ST, soporte POS/Aloha, redes, servidores, equipos TI y solicitudes de puntos' },
   { key: 'calidad-bpm', nombre: 'Matriz BPM Calidad', icon: '🧪', desc: 'Evaluación semanal BPM por áreas operativas y exportación' },
   { key: 'equipos', nombre: 'Escanear / Hoja de Vida', icon: '📷', desc: 'Escaneo QR de equipos y consulta técnica' },
-  { key: 'solicitudes', nombre: 'Solicitudes de Visita', icon: '🎟️', desc: 'Creación y atención de tickets o solicitudes' },
   { key: 'reportes', nombre: 'Analítica y Reportes', icon: '📈', desc: 'Exportaciones de Excel y reportes estadísticos' },
   { key: 'territorial', nombre: 'Gestión Territorial / Mapa', icon: '🗺️', desc: 'Mapa interactivo y distribución por zonas' },
   { key: 'bloqueos', nombre: 'Bloqueos de Horario', icon: '⏰', desc: 'Restricciones y bloqueos en el calendario de agendas' },
@@ -87,11 +86,6 @@ const GRANULAR_MODULE_ACTIONS = {
     { key: 'exportar_pdf', label: 'Exportar reportes a PDF' },
     { key: 'calidad_avanzado', label: 'Acceder a Analítica Avanzada y Comportamiento de Calidad' }
   ],
-  solicitudes: [
-    { key: 'crear', label: 'Crear nuevas solicitudes / tickets' },
-    { key: 'gestionar', label: 'Atender y cambiar estado de solicitudes' },
-    { key: 'eliminar', label: 'Eliminar solicitudes' }
-  ],
   equipos: [
     { key: 'escanear', label: 'Escanear códigos QR' },
     { key: 'editar_hoja_vida', label: 'Editar hoja de vida y especificaciones de equipos' },
@@ -104,6 +98,7 @@ const GRANULAR_MODULE_ACTIONS = {
     { key: 'aprobar', label: 'Aprobar / marcar como Hecha y adjuntar firma' },
     { key: 'exportar_excel', label: 'Descargar formato oficial CP-F-CWB-01 (.xlsx)' },
     { key: 'gestionar_proveedores', label: 'Crear y editar proveedores en el directorio' },
+    { key: 'ver_reportes', label: 'Consultar Reporte y Analítica de Órdenes de Compra' },
     { key: 'eliminar', label: 'Eliminar Órdenes de Compra' }
   ],
   calendario: [
@@ -117,6 +112,12 @@ const GRANULAR_MODULE_ACTIONS = {
     { key: 'firmar_remoto', label: 'Enviar enlaces de firma remota (Netlify)' },
     { key: 'exportar_excel', label: 'Descargar Excel oficial de Actas de Entrega' },
     { key: 'eliminar', label: 'Eliminar Actas de Entrega' }
+  ],
+  auditoria: [
+    { key: 'registrar_novedad_ti', label: 'Registrar incidentes o novedades operativas TI' },
+    { key: 'exportar', label: 'Exportar bitácora a Excel (.xlsx) y CSV' },
+    { key: 'backup_bd', label: 'Descargar respaldo en caliente de Base de Datos (.sqlite)' },
+    { key: 'archivar', label: 'Ejecutar archivado histórico de registros antiguos' }
   ]
 };
 
@@ -146,6 +147,29 @@ function checkDefaultActionPermission(rolId, modulo, accion) {
     if (accion === 'gestionar_tablero' || accion === 'ver_indicadores') {
       return [1, 2, 9].includes(rolInt);
     }
+  }
+
+  if (modulo === 'visitas') {
+    if (accion === 'crear') {
+      return [1, 2, 3, 4, 5, 6, 7, 9].includes(rolInt);
+    }
+    if (accion === 'evaluar' || accion === 'firmar_tecnico') {
+      return [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16].includes(rolInt);
+    }
+    if (accion === 'firmar_jefe' || accion === 'eliminar') {
+      return [1, 2, 3, 4, 5, 6, 7, 9].includes(rolInt);
+    }
+    return true;
+  }
+
+  if (modulo === 'auditoria') {
+    if (accion === 'archivar') {
+      return rolInt === 1;
+    }
+    if (accion === 'backup_bd') {
+      return [1, 9].includes(rolInt);
+    }
+    return true;
   }
 
   if (modulo === 'calendario') {

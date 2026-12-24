@@ -858,7 +858,7 @@ export default function DashboardLayout({ children }) {
       name: 'Pendientes de Aprobación',
       path: '/visitas?tab=awaiting_approval',
       tab: 'awaiting_approval',
-      visible: hasAccess('/visitas') && (isModoVisitaJefe || userRolInt === 1 || userRolInt === 2),
+      visible: hasAccess('/visitas') && checkClientActionPermission(user, 'visitas', 'firmar_jefe'),
       showCounter: true,
       badgeCount: visitasCounts.approval,
       icon: (
@@ -872,7 +872,7 @@ export default function DashboardLayout({ children }) {
       name: 'Tareas por Ejecutar',
       path: '/visitas?tab=pending_tasks',
       tab: 'pending_tasks',
-      visible: hasAccess('/visitas') && (isModoVisitaAuxiliar || isModoVisitaJefe || userRolInt === 1 || userRolInt === 2),
+      visible: hasAccess('/visitas') && checkClientActionPermission(user, 'visitas', 'evaluar'),
       showCounter: true,
       badgeCount: visitasCounts.pending,
       icon: (
@@ -900,7 +900,7 @@ export default function DashboardLayout({ children }) {
       name: 'Registrar Visita',
       path: '/visitas?tab=new',
       tab: 'new',
-      visible: hasAccess('/visitas') && (userRolInt === 1 || userRolInt === 2 || isModoVisitaJefe),
+      visible: hasAccess('/visitas') && checkClientActionPermission(user, 'visitas', 'crear'),
       showCounter: false,
       icon: (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -914,7 +914,7 @@ export default function DashboardLayout({ children }) {
       name: 'Configurar / Modificar Ítems',
       path: '/visitas?tab=templates',
       tab: 'templates',
-      visible: (userRolInt === 1 || userRolInt === 2 || isModoVisitaJefe || userRolInt === 13 || userRolInt === 5) && hasAccess('/plantillas'),
+      visible: hasAccess('/plantillas'),
       showCounter: false,
       icon: (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1199,6 +1199,7 @@ export default function DashboardLayout({ children }) {
           name: 'Reporte Órdenes de Compra',
           path: '/ordenes-compra?tab=reportes',
           accessPath: '/ordenes-compra',
+          requiredAction: ['ordenes_compra', 'ver_reportes'],
           icon: (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 3v18h18" />
@@ -1322,7 +1323,11 @@ export default function DashboardLayout({ children }) {
       if (item.isCollapsible) {
         return Array.isArray(item.children) && item.children.length > 0;
       }
-      return hasAccess(item.accessPath);
+      if (!hasAccess(item.accessPath)) return false;
+      if (Array.isArray(item.requiredAction) && item.requiredAction.length === 2) {
+        return checkClientActionPermission(user, item.requiredAction[0], item.requiredAction[1]);
+      }
+      return true;
     });
     return { ...section, items: visibleItems };
   }).filter(section => section.items.length > 0);
@@ -1345,7 +1350,7 @@ export default function DashboardLayout({ children }) {
     if (pathname === '/admin') return 'Panel de Administración';
     if (pathname === '/mantenimiento') return 'Módulo de Mantenimiento (MT)';
     if (pathname === '/sistemas') return 'Sistemas y Soporte TI (ST)';
-    if (pathname === '/auditoria') return 'Validación de Auditorías';
+    if (pathname === '/auditoria') return 'Bitácora del Sistema y Auditoría';
     if (pathname === '/calidad-bpm') return 'Matriz BPM — Calidad';
     return 'Crepes en Punto';
   };

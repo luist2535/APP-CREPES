@@ -3,64 +3,71 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
-// ─── Configuración visual por tipo de acción ───────────────────
+// ─── Configuración visual por tipo de acción (Paleta Crepes & Waffles) ───
 const ACTION_CONFIG = {
-  'Login':              { bg: '#EFF6FF', text: '#1D4ED8', border: '#BFDBFE', icon: '🔑', label: 'LOGIN' },
-  'Login Fallido':      { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🔒', label: 'ACCESO DENEGADO' },
-  'Logout':             { bg: '#F5F3FF', text: '#6D28D9', border: '#DDD6FE', icon: '🚪', label: 'LOGOUT' },
-  'Crear':              { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '✨', label: 'CREAR' },
-  'CREATE USER':        { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '👤', label: 'CREAR USUARIO' },
-  'Editar':             { bg: '#EFF6FF', text: '#1E40AF', border: '#BFDBFE', icon: '✏️', label: 'EDITAR' },
-  'UPDATE USER':        { bg: '#EFF6FF', text: '#1E40AF', border: '#BFDBFE', icon: '✏️', label: 'EDITAR USUARIO' },
-  'UPDATE USER STATUS': { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '🔄', label: 'ESTADO USUARIO' },
-  'Eliminar':           { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🗑️', label: 'ELIMINAR' },
-  'DELETE USER':        { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🗑️', label: 'ELIMINAR USUARIO' },
-  'FORCE DELETE USER':  { bg: '#FEF2F2', text: '#991B1B', border: '#FCA5A5', icon: '⚠️', label: 'BAJA FORZADA' },
-  'Asignar':            { bg: '#F5F3FF', text: '#5B21B6', border: '#DDD6FE', icon: '👷', label: 'ASIGNAR' },
-  'Aprobar':            { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '✅', label: 'APROBAR / FIRMAR' },
-  'Rechazar':           { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '↩️', label: 'DEVOLVER / RECHAZAR' },
-  'Subir Foto':         { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '📸', label: 'SUBIR ARCHIVO' },
-  'Exportar':           { bg: '#F8FAFC', text: '#334155', border: '#CBD5E1', icon: '📊', label: 'EXPORTAR' },
-  'Novedad TI':         { bg: '#ECFEFF', text: '#0E7490', border: '#A5F3FC', icon: '💻', label: 'NOVEDAD TI' },
-  'Archivar':           { bg: '#F3F4F6', text: '#374151', border: '#D1D5DB', icon: '🗄️', label: 'ARCHIVAR' },
+  'Login':                            { bg: '#FAF5EF', text: '#4A2518', border: '#E2CEBA', icon: '🔑', label: 'LOGIN' },
+  'Login SSO Microsoft':              { bg: '#FAF5EF', text: '#4A2518', border: '#E2CEBA', icon: '🔑', label: 'SSO MICROSOFT' },
+  'Login Fallido':                    { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🔒', label: 'ACCESO DENEGADO' },
+  'Login SSO Fallido':                { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🔒', label: 'SSO DENEGADO' },
+  'Logout':                           { bg: '#F5ECE2', text: '#6B3A2A', border: '#DFCBB8', icon: '🚪', label: 'LOGOUT' },
+  'Cambio de Contraseña Obligatorio': { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '🔐', label: 'CAMBIO CLAVE' },
+  'Crear':                            { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '✨', label: 'CREAR' },
+  'CREATE USER':                      { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '👤', label: 'CREAR USUARIO' },
+  'Editar':                           { bg: '#FDF8F3', text: '#6B3A2A', border: '#E5D5C5', icon: '✏️', label: 'EDITAR' },
+  'Actualizar':                       { bg: '#FDF8F3', text: '#6B3A2A', border: '#E5D5C5', icon: '🔄', label: 'ACTUALIZAR' },
+  'UPDATE USER':                      { bg: '#FDF8F3', text: '#6B3A2A', border: '#E5D5C5', icon: '✏️', label: 'EDITAR USUARIO' },
+  'UPDATE USER STATUS':               { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '🔄', label: 'ESTADO USUARIO' },
+  'Eliminar':                         { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🗑️', label: 'ELIMINAR' },
+  'DELETE USER':                      { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '🗑️', label: 'ELIMINAR USUARIO' },
+  'FORCE DELETE USER':                { bg: '#FEF2F2', text: '#991B1B', border: '#FCA5A5', icon: '⚠️', label: 'BAJA FORZADA' },
+  'Asignar':                          { bg: '#F7EFE6', text: '#5C3020', border: '#DFC9B4', icon: '👷', label: 'ASIGNAR' },
+  'Reasignar':                        { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '🔁', label: 'REASIGNAR' },
+  'Aprobar':                          { bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0', icon: '✅', label: 'APROBAR / FIRMAR' },
+  'Rechazar':                         { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA', icon: '↩️', label: 'DEVOLVER / RECHAZAR' },
+  'Subir Foto':                       { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A', icon: '📸', label: 'SUBIR ARCHIVO' },
+  'Exportar':                         { bg: '#FAF6F0', text: '#3D2314', border: '#E2CEBA', icon: '📊', label: 'EXPORTAR' },
+  'Sincronizar':                      { bg: '#FAF5EF', text: '#6B3A2A', border: '#E2CEBA', icon: '🔄', label: 'SINCRONIZAR' },
+  'Novedad TI':                       { bg: '#F5ECE2', text: '#3D1F14', border: '#D4A847', icon: '💻', label: 'NOVEDAD TI' },
+  'Archivar':                         { bg: '#F5F0EB', text: '#4A332A', border: '#D8CABC', icon: '🗄️', label: 'ARCHIVAR' },
 };
 
 const getActionConfig = (accion) =>
-  ACTION_CONFIG[accion] || { bg: '#F8FAFC', text: '#334155', border: '#CBD5E1', icon: '📌', label: accion?.toUpperCase() || 'ACCIÓN' };
+  ACTION_CONFIG[accion] || { bg: '#FAF5EF', text: '#4A2518', border: '#E2CEBA', icon: '📌', label: accion?.toUpperCase() || 'ACCIÓN' };
 
 // ─── Configuración de Severidad ────────────────────────────────
 const SEVERITY_CONFIG = {
   critico:     { bg: '#FEE2E2', text: '#991B1B', border: '#FCA5A5', dot: '#DC2626', label: 'CRÍTICO' },
   advertencia: { bg: '#FEF3C7', text: '#92400E', border: '#FCD34D', dot: '#D97706', label: 'ADVERTENCIA' },
-  info:        { bg: '#EFF6FF', text: '#1E40AF', border: '#BFDBFE', dot: '#2563EB', label: 'INFO' },
+  info:        { bg: '#FAF5EF', text: '#6B3A2A', border: '#E2CEBA', dot: '#8B5E3C', label: 'INFO' },
 };
 const getSeverityConfig = (sev) => SEVERITY_CONFIG[sev] || SEVERITY_CONFIG.info;
 
-// ─── Colores por Módulo ────────────────────────────────────────
+// ─── Colores por Módulo (Identidad Crepes & Waffles) ───────────
 const MODULE_COLORS = {
-  'Autenticación':    { bg: '#EFF6FF', text: '#1D4ED8' },
-  'Sistemas':         { bg: '#ECFEFF', text: '#0E7490' },
-  'Mantenimiento':    { bg: '#FFF7ED', text: '#9A3412' },
-  'Equipos':          { bg: '#FFFBEB', text: '#92400E' },
-  'Solicitudes':      { bg: '#FDF4FF', text: '#86198F' },
-  'Roles y Permisos': { bg: '#FEF3C7', text: '#92400E' },
-  'Usuarios':         { bg: '#F5F3FF', text: '#5B21B6' },
-  'Administración':   { bg: '#F3E8FF', text: '#6B21A8' },
-  'Visitas':          { bg: '#ECFDF5', text: '#065F46' },
-  'Calidad BPM':      { bg: '#F0FDF4', text: '#166534' },
-  'Plantillas':       { bg: '#F0F9FF', text: '#0369A1' },
-  'Calendario':       { bg: '#EEF2FF', text: '#3730A3' },
-  'Bloqueos':         { bg: '#FEF2F2', text: '#991B1B' },
-  'Territorial':      { bg: '#ECFDF5', text: '#047857' },
-  'Archivos':         { bg: '#F1F5F9', text: '#334155' },
-  'Reportes':         { bg: '#F0FDF4', text: '#14532D' },
+  'Autenticación':     { bg: '#F5ECE2', text: '#4A2518' },
+  'Sistemas':          { bg: '#F3E6D8', text: '#3D1F14' },
+  'Mantenimiento':     { bg: '#FFF7ED', text: '#9A3412' },
+  'Equipos':           { bg: '#FFFBEB', text: '#92400E' },
+  'Actas de Entrega':  { bg: '#FAF3E8', text: '#6B3A2A' },
+  'Solicitudes':       { bg: '#F5ECE5', text: '#5C3020' },
+  'Roles y Permisos':  { bg: '#FEF3C7', text: '#92400E' },
+  'Usuarios':          { bg: '#FAF5EF', text: '#4A2518' },
+  'Administración':    { bg: '#F3EAE0', text: '#3D2314' },
+  'Visitas':           { bg: '#ECFDF5', text: '#065F46' },
+  'Calidad BPM':       { bg: '#F0FDF4', text: '#166534' },
+  'Plantillas':        { bg: '#FAF6F0', text: '#6B3A2A' },
+  'Calendario':        { bg: '#FFF8EB', text: '#854D0E' },
+  'Bloqueos':          { bg: '#FEF2F2', text: '#991B1B' },
+  'Territorial':       { bg: '#ECFDF5', text: '#047857' },
+  'Archivos':          { bg: '#F5F0EB', text: '#4A332A' },
+  'Reportes':          { bg: '#F0FDF4', text: '#14532D' },
   'Órdenes de Compra': { bg: '#FEF3C7', text: '#78350F' },
-  'Bitácora':         { bg: '#FAF6F0', text: '#3D2314' },
+  'Bitácora':          { bg: '#FAF6F0', text: '#3D2314' },
 };
-const getModuleColor = (mod) => MODULE_COLORS[mod] || { bg: '#F1F5F9', text: '#475569' };
+const getModuleColor = (mod) => MODULE_COLORS[mod] || { bg: '#FAF5EF', text: '#5C3D2E' };
 
 // ─── Avatar desde iniciales ────────────────────────────────────
-const AVATAR_COLORS = ['#6B3A2A', '#2563EB', '#059669', '#D97706', '#DC2626', '#0891B2', '#7C3AED', '#16A34A'];
+const AVATAR_COLORS = ['#6B3A2A', '#3D1F14', '#8B5E3C', '#B45309', '#166534', '#9A3412', '#78350F', '#4A2518'];
 const cleanName = (n) => (n ? String(n).replace(/\|/g, '').trim() : 'Sistema');
 const getAvatarColor = (name) => {
   const code = cleanName(name).split('').reduce((a, c) => a + c.charCodeAt(0), 0);
@@ -141,6 +148,12 @@ export default function AuditoriaPage() {
   const [facets, setFacets] = useState({ actions: [], modules: [], users: [] });
   const [analytics, setAnalytics] = useState({ porDia7d: [], porModulo: [], alertasSeguridad: [] });
   const [isAdmin, setIsAdmin] = useState(false);
+  const [auditPerms, setAuditPerms] = useState({
+    canExport: true,
+    canNovedadTi: true,
+    canBackup: false,
+    canArchive: false
+  });
   const [showAnalyticsPanel, setShowAnalyticsPanel] = useState(false);
 
   // Live auto-refresh
@@ -257,6 +270,9 @@ export default function AuditoriaPage() {
           }
         }
         if (typeof data.isAdmin === 'boolean') setIsAdmin(data.isAdmin);
+        if (data.permissions && typeof data.permissions === 'object') {
+          setAuditPerms(prev => ({ ...prev, ...data.permissions }));
+        }
         setLastSynced(new Date());
         setError(null);
       } catch (err) {
@@ -474,20 +490,26 @@ export default function AuditoriaPage() {
     if (!log) return;
     const reg = (log.registro_afectado || '').toUpperCase();
     closeModal();
-    if (reg.startsWith('ACTA-')) {
+    if (reg.startsWith('ACTA-') || log.modulo === 'Actas de Entrega') {
       router.push('/equipos/entrega');
     } else if (reg.startsWith('ST-') || log.modulo === 'Sistemas') {
       router.push(reg.startsWith('ST-') ? `/sistemas?openTicket=${encodeURIComponent(log.registro_afectado)}` : '/sistemas');
-    } else if (reg.startsWith('MT-') || log.modulo === 'Mantenimiento') {
+    } else if (reg.startsWith('MT-') || reg.startsWith('CHK-') || log.modulo === 'Mantenimiento') {
       router.push(reg.startsWith('MT-') ? `/mantenimiento?openTicket=${encodeURIComponent(log.registro_afectado)}` : '/mantenimiento');
     } else if (reg.startsWith('EQ-') || log.modulo === 'Equipos') {
       router.push(reg && !reg.startsWith('ACTA-') ? `/equipos?id=${encodeURIComponent(log.registro_afectado)}` : '/equipos');
     } else if (reg.startsWith('TK-') || log.modulo === 'Solicitudes') {
-      router.push('/solicitudes');
+      router.push('/sistemas');
     } else if (reg.startsWith('ROL-') || log.modulo === 'Roles y Permisos') {
       router.push('/admin?tab=roles');
     } else if (reg === 'CFG-SMTP') {
       router.push('/admin?tab=correo');
+    } else if (reg.startsWith('CIU-')) {
+      router.push('/admin?tab=ciudades');
+    } else if (reg.startsWith('AREA-')) {
+      router.push('/admin?tab=areas');
+    } else if (reg.startsWith('PDV-') && log.modulo === 'Administración') {
+      router.push('/admin?tab=pdvs');
     } else if (reg.startsWith('USR-') || log.modulo === 'Usuarios' || log.modulo === 'Administración') {
       router.push('/admin?tab=usuarios');
     } else if (reg.startsWith('PLT-') || log.modulo === 'Plantillas') {
@@ -496,7 +518,7 @@ export default function AuditoriaPage() {
       router.push('/visitas');
     } else if (reg.startsWith('BPM-') || log.modulo === 'Calidad BPM') {
       router.push('/calidad-bpm');
-    } else if (reg.startsWith('CAL-') || log.modulo === 'Calendario') {
+    } else if (reg.startsWith('CAL-') || reg.startsWith('SALA-') || log.modulo === 'Calendario') {
       router.push('/calendario');
     } else if (reg.startsWith('BLQ-') || log.modulo === 'Bloqueos') {
       router.push('/bloqueos');
@@ -594,16 +616,18 @@ export default function AuditoriaPage() {
             📈 Analítica {alertsCount > 0 ? `(${alertsCount})` : ''}
           </button>
 
-          <button
-            type="button"
-            className="btn-ti"
-            onClick={() => setIsNovedadOpen(true)}
-            title="Registrar incidente o novedad operativa del área de Sistemas"
-          >
-            💻 + Novedad TI
-          </button>
+          {auditPerms.canNovedadTi && (
+            <button
+              type="button"
+              className="btn-ti"
+              onClick={() => setIsNovedadOpen(true)}
+              title="Registrar incidente o novedad operativa del área de Sistemas"
+            >
+              💻 + Novedad TI
+            </button>
+          )}
 
-          {isAdmin && (
+          {(isAdmin || auditPerms.canArchive) && (
             <button
               type="button"
               className="btn-secondary"
@@ -614,15 +638,17 @@ export default function AuditoriaPage() {
             </button>
           )}
 
-          <a
-            href="/api/admin/backup"
-            download
-            className="btn-secondary"
-            style={{ textDecoration: 'none' }}
-            title="Descargar copia de respaldo en caliente de la Base de Datos (.sqlite)"
-          >
-            💾 Backup BD
-          </a>
+          {(isAdmin || auditPerms.canBackup) && (
+            <a
+              href="/api/admin/backup"
+              download
+              className="btn-secondary"
+              style={{ textDecoration: 'none' }}
+              title="Descargar copia de respaldo en caliente de la Base de Datos (.sqlite)"
+            >
+              💾 Backup BD
+            </a>
+          )}
 
           <button
             type="button"
@@ -634,26 +660,30 @@ export default function AuditoriaPage() {
             <span className={refreshing ? 'spin-icon' : ''} style={{ display: 'inline-block' }}>🔄</span>
           </button>
 
-          <button
-            type="button"
-            className="btn-export"
-            onClick={handleExportExcel}
-            disabled={exportingExcel || pagination.totalFiltered === 0}
-            title="Descargar libro Excel (.xlsx) con Resumen Ejecutivo y Bitácora filtrada"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            {exportingExcel ? 'Generando...' : 'Excel (.xlsx)'}
-          </button>
+          {auditPerms.canExport && (
+            <>
+              <button
+                type="button"
+                className="btn-export"
+                onClick={handleExportExcel}
+                disabled={exportingExcel || pagination.totalFiltered === 0}
+                title="Descargar libro Excel (.xlsx) con Resumen Ejecutivo y Bitácora filtrada"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                {exportingExcel ? 'Generando...' : 'Excel (.xlsx)'}
+              </button>
 
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={handleExportCSV}
-            disabled={logs.length === 0}
-            title="Exportar página actual en CSV"
-          >
-            CSV
-          </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleExportCSV}
+                disabled={logs.length === 0}
+                title="Exportar página actual en CSV"
+              >
+                CSV
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -863,7 +893,7 @@ export default function AuditoriaPage() {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input
               type="text"
-              placeholder="Buscar usuario, IP, descripción, ticket (ST-1010, MT-1005, EQ-01, TK-00012, LOG-0045)..."
+              placeholder="Buscar usuario, IP, descripción, ticket (ST-1010, MT-1005, OC-02112, SALA-A1B2, ACTA-3, LOG-0045)..."
               value={searchInput}
               onChange={e => setSearchInput(e.target.value)}
             />
@@ -884,6 +914,7 @@ export default function AuditoriaPage() {
               { id: 'hoy', label: '📅 Hoy' },
               { id: 'sistemas', label: '💻 Sistemas / TI' },
               { id: 'mantenimiento', label: '🛠️ Mantenimiento' },
+              { id: 'compras', label: '🛒 Compras / OC' },
               { id: 'criticos', label: '🚨 Críticos' },
               { id: 'cambios', label: '⇄ Antes/Después' },
               { id: 'auth', label: '🔑 Accesos' },
@@ -910,7 +941,7 @@ export default function AuditoriaPage() {
             <option value="">Todas las severidades</option>
             <option value="critico">🔴 Crítico</option>
             <option value="advertencia">🟡 Advertencia</option>
-            <option value="info">🔵 Informativo</option>
+            <option value="info">🟤 Informativo</option>
           </select>
 
           <select value={filterModulo} onChange={e => { setFilterModulo(e.target.value); setPage(1); }}>
@@ -1414,7 +1445,7 @@ export default function AuditoriaPage() {
                     value={novedadForm.severidad}
                     onChange={e => setNovedadForm(f => ({ ...f, severidad: e.target.value }))}
                   >
-                    <option value="info">🔵 Informativo / Rutina</option>
+                    <option value="info">🟤 Informativo / Rutina</option>
                     <option value="advertencia">🟡 Advertencia / Intermitencia</option>
                     <option value="critico">🔴 Crítico / Caída de servicio</option>
                   </select>
@@ -1574,11 +1605,11 @@ export default function AuditoriaPage() {
 
         .btn-ti {
           display: inline-flex; align-items: center; gap: 6px;
-          background: #0E7490; color: #FFFFFF; border: none;
+          background: #6B3A2A; color: #FDF8F3; border: 1px solid #4A2518;
           border-radius: 10px; padding: 9px 14px; font-size: 0.8rem; font-weight: 700;
-          cursor: pointer; white-space: nowrap; box-shadow: 0 2px 8px rgba(14,116,144,0.22);
+          cursor: pointer; white-space: nowrap; box-shadow: 0 2px 8px rgba(61,31,20,0.2);
         }
-        .btn-ti:hover { background: #155E75; }
+        .btn-ti:hover { background: #3D1F14; }
 
         .btn-export {
           display: inline-flex; align-items: center; gap: 7px;
@@ -1672,8 +1703,8 @@ export default function AuditoriaPage() {
         .kpi-icon.brown  { background: #F5EDE4; color: #3D2314; }
         .kpi-icon.red    { background: #FEE2E2; color: #DC2626; }
         .kpi-icon.orange { background: #FEF3C7; color: #D97706; }
-        .kpi-icon.blue   { background: #DBEAFE; color: #2563EB; }
-        .kpi-icon.violet { background: #F3E8FF; color: #7C3AED; }
+        .kpi-icon.blue   { background: #FAF3E8; color: #6B3A2A; }
+        .kpi-icon.violet { background: #F3E6D8; color: #4A2518; }
         .kpi-label { font-size: 0.67rem; font-weight: 700; color: #6B5B52; text-transform: uppercase; letter-spacing: 0.4px; margin: 0 0 4px; }
         .kpi-val { font-size: 1.48rem; font-weight: 800; color: #2C1810; margin: 0 0 3px; line-height: 1; }
         .kpi-trend { font-size: 0.71rem; font-weight: 600; margin: 0; }

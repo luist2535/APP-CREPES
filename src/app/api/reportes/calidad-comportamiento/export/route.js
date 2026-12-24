@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-const { getUserFromRequest } = require('@/lib/auth');
+const { getUserFromRequest, hasActionPermission } = require('@/lib/auth');
+const { getDb } = require('@/lib/db');
 const { buildCalidadAnalytics } = require('@/lib/calidadAnalytics');
 const ExcelJS = require('exceljs');
 
@@ -14,6 +15,11 @@ export async function GET(request) {
   try {
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+
+    const db = getDb();
+    if (!hasActionPermission(user, 'reportes', 'calidad_avanzado', db) || !hasActionPermission(user, 'reportes', 'exportar_excel', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permiso para exportar la Analítica de Calidad.' }, { status: 403 });
+    }
 
     const { logAudit } = require('@/lib/audit');
     logAudit({

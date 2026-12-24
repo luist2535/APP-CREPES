@@ -219,14 +219,15 @@ function parseFirstItemSummary(itemsRaw) {
 
 export async function GET(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
 
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'ordenes_compra', db) && !hasPermission(user, 'reportes', db)) {
+    const canSeeOcReports = hasActionPermission(user, 'ordenes_compra', 'ver_reportes', db);
+    if (!canSeeOcReports && !hasPermission(user, 'reportes', db)) {
       return NextResponse.json({ error: 'No tienes permisos para ver reportes de Órdenes de Compra' }, { status: 403 });
     }
 

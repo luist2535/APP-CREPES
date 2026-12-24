@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import path from 'path';
 import fs from 'fs';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
 import { logAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -10,14 +10,18 @@ export const dynamic = 'force-dynamic';
 export async function GET(request) {
   try {
     const user = getUserFromRequest(request);
-    if (!user || ![1, 9].includes(parseInt(user.rol_id))) {
-      return NextResponse.json(
-        { error: 'No autorizado. Solo Administración o Jefatura de Sistemas puede generar respaldos de BD.' },
-        { status: 403 }
-      );
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const db = getDb();
+    const canBackup = hasPermission(user, 'admin', db) || hasActionPermission(user, 'auditoria', 'backup_bd', db);
+    if (!canBackup) {
+      return NextResponse.json(
+        { error: 'No autorizado. Tu cargo no tiene permiso para descargar respaldos de Base de Datos.' },
+        { status: 403 }
+      );
+    }
     const backupsDir = path.join(/*turbopackIgnore: true*/ process.cwd(), 'database', 'backups');
     if (!fs.existsSync(backupsDir)) {
       fs.mkdirSync(backupsDir, { recursive: true });

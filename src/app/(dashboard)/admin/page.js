@@ -255,7 +255,7 @@ function AdminContent() {
         const data = await res.json();
         throw new Error(data.error || 'Error al guardar permiso');
       }
-      // Refresh custom permissions
+      // Refresh custom permissions & sync current user session permissions immediately
       const resRolesPerm = await fetch('/api/roles-permisos');
       if (resRolesPerm.ok) {
         const dataRP = await resRolesPerm.json();
@@ -266,6 +266,16 @@ function AdminContent() {
           granularActions: dataRP.granularActions || {}
         });
       }
+      try {
+        const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          if (meData?.user) {
+            localStorage.setItem('user', JSON.stringify(meData.user));
+            window.dispatchEvent(new CustomEvent('user-updated', { detail: meData.user }));
+          }
+        }
+      } catch (e) {}
       setAlertModal({
         isOpen: true,
         title: '✅ Permiso actualizado',
@@ -1956,7 +1966,7 @@ function AdminContent() {
                               setSelectedRoleForPermissions(cargo.id);
                               setActiveTab('roles');
                             }}
-                            style={{ background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}
+                            style={{ background: '#FAF5EF', color: '#6B3A2A', border: '1px solid #E2CEBA', fontWeight: 700 }}
                           >
                             🛡️ Permisos
                           </button>
@@ -2128,7 +2138,7 @@ function AdminContent() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                   <span style={{ fontWeight: 'bold', color: '#333', fontSize: '0.98rem' }}>{mod.nombre}</span>
                                   {isDefault && (
-                                    <span style={{ fontSize: '0.7rem', background: '#E0F2FE', color: '#0369A1', padding: '2px 8px', borderRadius: '10px', fontWeight: '600' }}>
+                                    <span style={{ fontSize: '0.7rem', background: '#FAF5EF', color: '#6B3A2A', border: '1px solid #E2CEBA', padding: '2px 8px', borderRadius: '10px', fontWeight: '700' }}>
                                       🛡️ Predefinido
                                     </span>
                                   )}

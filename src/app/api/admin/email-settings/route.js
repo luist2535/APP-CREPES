@@ -1,16 +1,19 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest } from '@/lib/auth';
+import { getUserFromRequest, hasPermission } from '@/lib/auth';
 import { encrypt, decrypt } from '@/lib/security';
 
 export async function GET(request) {
   try {
     const user = getUserFromRequest(request);
-    if (!user || parseInt(user.rol_id) !== 1) {
-      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Administrador' }, { status: 403 });
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const db = getDb();
+    if (!hasPermission(user, 'admin', db)) {
+      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Configuración del Sistema' }, { status: 403 });
+    }
     const configRows = db.prepare("SELECT * FROM configuraciones").all();
     
     const settings = {
@@ -40,11 +43,14 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const user = getUserFromRequest(request);
-    if (!user || parseInt(user.rol_id) !== 1) {
-      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Administrador' }, { status: 403 });
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const db = getDb();
+    if (!hasPermission(user, 'admin', db)) {
+      return NextResponse.json({ error: 'No autorizado. Se requieren permisos de Configuración del Sistema' }, { status: 403 });
+    }
     const body = await request.json();
     const { smtp_host, smtp_port, smtp_user, smtp_pass } = body;
 

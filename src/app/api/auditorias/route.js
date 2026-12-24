@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getUserFromRequest, hasPermission } from '@/lib/auth';
+import { getUserFromRequest, hasPermission, hasActionPermission } from '@/lib/auth';
 import { logAudit, buildChangeList, buildChangeSummary } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -86,9 +86,11 @@ function buildWhereClause(searchParams) {
   } else if (quickFilter === 'criticos') {
     clauses.push("(COALESCE(severidad, 'info') = 'critico' OR accion IN ('Eliminar', 'Rechazar', 'Login Fallido', 'DELETE USER', 'FORCE DELETE USER'))");
   } else if (quickFilter === 'sistemas') {
-    clauses.push("(modulo IN ('Sistemas', 'Equipos', 'Solicitudes', 'Roles y Permisos') OR registro_afectado LIKE 'ST-%' OR registro_afectado LIKE 'EQ-%' OR registro_afectado LIKE 'ACTA-%' OR registro_afectado LIKE 'TK-%' OR registro_afectado LIKE 'INC-%')");
+    clauses.push("(modulo IN ('Sistemas', 'Equipos', 'Actas de Entrega', 'Solicitudes', 'Roles y Permisos') OR registro_afectado LIKE 'ST-%' OR registro_afectado LIKE 'EQ-%' OR registro_afectado LIKE 'ACTA-%' OR registro_afectado LIKE 'TK-%' OR registro_afectado LIKE 'INC-%')");
   } else if (quickFilter === 'mantenimiento') {
     clauses.push("(modulo = 'Mantenimiento' OR registro_afectado LIKE 'MT-%')");
+  } else if (quickFilter === 'compras') {
+    clauses.push("(modulo = 'Órdenes de Compra' OR registro_afectado LIKE 'OC-%' OR registro_afectado LIKE 'PROV-%')");
   } else if (quickFilter === 'auth') {
     clauses.push("modulo = 'Autenticación'");
   } else if (quickFilter === 'cambios') {
@@ -267,7 +269,7 @@ export async function GET(request) {
   }
 
   const db = getDb();
-  const canRead = parseInt(user.rol_id) === 1 || parseInt(user.rol_id) === 9 || hasPermission(user, 'auditoria', db);
+  const canRead = hasPermission(user, 'auditoria', db);
   if (!canRead) {
     return NextResponse.json({ success: false, error: 'No tienes permisos para consultar la bitácora' }, { status: 403 });
   }
@@ -390,6 +392,12 @@ export async function GET(request) {
         },
         analytics,
         isAdmin: parseInt(user.rol_id) === 1,
+        permissions: {
+          canExport: hasActionPermission(user, 'auditoria', 'exportar', db),
+          canNovedadTi: hasActionPermission(user, 'auditoria', 'registrar_novedad_ti', db),
+          canBackup: hasPermission(user, 'admin', db) || hasActionPermission(user, 'auditoria', 'backup_bd', db),
+          canArchive: hasActionPermission(user, 'auditoria', 'archivar', db)
+        },
         serverTime: new Date().toISOString()
       },
       { headers: noCacheHeaders }
@@ -418,7 +426,10 @@ export async function POST(request) {
 
     // Entrada manual de Bitácora Operativa de Sistemas / TI
     if (body.tipo_entrada === 'novedad_sistemas') {
-      const canCreateManual = [1, 4, 9, 12, 16].includes(parseInt(userObj.rol_id)) || hasPermission(userObj, 'auditoria', db);
+      const hasModuleAudit = hasPermission(userObj, 'auditoria', db);
+      const canCreateManual = hasModuleAudit
+        ? hasActionPermission(userObj, 'auditoria', 'registrar_novedad_ti', db)
+        : [1, 4, 9, 12, 16].includes(parseInt(userObj.rol_id));
       if (!canCreateManual) {
         return NextResponse.json({ success: false, error: 'No autorizado para registrar novedades técnicas' }, { status: 403 });
       }
@@ -493,12 +504,15 @@ export async function POST(request) {
  */
 export async function PUT(request) {
   const user = getUserFromRequest(request);
-  if (!user || parseInt(user.rol_id) !== 1) {
-    return NextResponse.json({ success: false, error: 'Solo el Administrador principal puede archivar registros históricos' }, { status: 403 });
+  if (!user) {
+    return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
   }
 
   try {
     const db = getDb();
+    if (!hasActionPermission(user, 'auditoria', 'archivar', db)) {
+      return NextResponse.json({ success: false, error: 'Tu cargo no tiene permiso para archivar registros históricos de la bitácora' }, { status: 403 });
+    }
     const body = await request.json();
     const olderThanDays = Math.max(30, parseInt(body.older_than_days) || 180);
     const modifier = `-${olderThanDays} days`;

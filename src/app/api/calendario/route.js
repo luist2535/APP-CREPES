@@ -401,9 +401,23 @@ export async function POST(request) {
       accion: 'Crear',
       modulo: 'Calendario',
       severidad: override_justificacion ? 'advertencia' : 'info',
-      descripcion: `Programó visita "${titulo}" en ${pdvInfo?.pdv_nombre || 'PDV #' + pdv_id} (${fecha} ${hora_inicio}-${hora_fin})${override_justificacion ? ' [Excepción de conflicto autorizada]' : ''}`,
-      registro_afectado: `CAL-${createdEventId}`,
-      datos_despues: { id: createdEventId, pdv: pdvInfo?.pdv_nombre, area: areaInfo?.nombre, fecha, hora_inicio, hora_fin, responsable: responsableUser?.nombre || null, override_justificacion: override_justificacion || null },
+      descripcion: isSalaJuntas
+        ? `Reservó Sala de Juntas (${salaCode}) "${titulo}" (${fecha} ${hora_inicio}-${hora_fin})`
+        : `Programó visita "${titulo}" en ${pdvInfo?.pdv_nombre || 'PDV #' + pdv_id} (${fecha} ${hora_inicio}-${hora_fin})${override_justificacion ? ' [Excepción de conflicto autorizada]' : ''}`,
+      registro_afectado: isSalaJuntas && salaCode ? salaCode : `CAL-${createdEventId}`,
+      datos_despues: {
+        id: createdEventId,
+        tipo_evento: isSalaJuntas ? 'Sala de Juntas' : 'Visita Operativa',
+        codigo_reserva: salaCode || null,
+        pdv: pdvInfo?.pdv_nombre,
+        area: areaInfo?.nombre,
+        fecha,
+        hora_inicio,
+        hora_fin,
+        responsable: responsableUser?.nombre || null,
+        notificar_email: salaNotifiedEmail || null,
+        override_justificacion: override_justificacion || null
+      },
       request
     });
 
@@ -434,7 +448,7 @@ export async function POST(request) {
 
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest } = require('@/lib/auth');
+    const { getUserFromRequest, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const user = getUserFromRequest(request);
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
@@ -448,8 +462,9 @@ export async function DELETE(request) {
     const evento = db.prepare('SELECT id, titulo, descripcion, pdv_id, fecha, hora_inicio, hora_fin, user_id, outlook_id, tipo_evento FROM eventos_calendario WHERE id = ?').get(id);
     if (!evento) return NextResponse.json({ error: 'Evento no encontrado' }, { status: 404 });
 
-    if (parseInt(user.rol_id) !== 1 && parseInt(user.rol_id) > 9 && parseInt(evento.user_id) !== parseInt(user.id)) {
-      return NextResponse.json({ error: 'No tienes permisos para eliminar este evento' }, { status: 403 });
+    const isOwner = parseInt(evento.user_id) === parseInt(user.id);
+    if (!isOwner && !hasActionPermission(user, 'calendario', 'cancelar_eventos', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permisos para cancelar o eliminar eventos de otros usuarios' }, { status: 403 });
     }
 
     const deleteTx = db.transaction(() => {

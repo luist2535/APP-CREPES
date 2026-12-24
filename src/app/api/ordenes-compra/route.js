@@ -306,6 +306,9 @@ export async function GET(request) {
       try { anexos = JSON.parse(orden.anexos || '[]'); } catch {}
 
       if (action === 'download') {
+        if (!hasActionPermission(user, 'ordenes_compra', 'exportar_excel', db)) {
+          return NextResponse.json({ error: 'Tu cargo no tiene permiso para exportar Órdenes de Compra a Excel.' }, { status: 403 });
+        }
         const { logAudit } = require('@/lib/audit');
         logAudit({
           user,
@@ -537,7 +540,7 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'ordenes_compra', db)) {
+    if (!hasPermission(user, 'ordenes_compra', db) || !hasActionPermission(user, 'ordenes_compra', 'crear', db)) {
       return NextResponse.json({ error: 'No tienes permisos para crear Órdenes de Compra' }, { status: 403 });
     }
 
@@ -755,6 +758,12 @@ export async function PUT(request) {
 
     if (body.only_status) {
       const nextEstado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : existing.estado;
+      if (nextEstado === 'aprobada' && !hasActionPermission(user, 'ordenes_compra', 'aprobar', db)) {
+        return NextResponse.json({ error: 'Tu cargo no tiene permiso para aprobar Órdenes de Compra.' }, { status: 403 });
+      }
+      if (nextEstado !== 'aprobada' && !hasActionPermission(user, 'ordenes_compra', 'editar', db)) {
+        return NextResponse.json({ error: 'Tu cargo no tiene permiso para cambiar el estado de Órdenes de Compra.' }, { status: 403 });
+      }
       const firma = body.firma_autoriza !== undefined ? body.firma_autoriza : existing.firma_autoriza;
       db.prepare(`
         UPDATE ordenes_compra
@@ -762,7 +771,25 @@ export async function PUT(request) {
             updated_at = datetime('now', 'localtime')
         WHERE id = ?
       `).run(nextEstado, firma, nextEstado, user.id, id);
+
+      if (existing.estado !== nextEstado) {
+        logAudit({
+          user,
+          accion: nextEstado === 'aprobada' ? 'Aprobar' : 'Editar',
+          modulo: 'Órdenes de Compra',
+          severidad: nextEstado === 'anulada' ? 'critico' : 'info',
+          descripcion: `Cambió estado de Orden de Compra ${existing.numero_oc} (${existing.proveedor_nombre}) de "${existing.estado}" a "${nextEstado}"`,
+          registro_afectado: existing.numero_oc,
+          datos_antes: { estado: existing.estado },
+          datos_despues: { estado: nextEstado },
+          request,
+        });
+      }
       return NextResponse.json({ message: `Estado actualizado a ${nextEstado}` });
+    }
+
+    if (!hasActionPermission(user, 'ordenes_compra', 'editar', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permiso para editar Órdenes de Compra.' }, { status: 403 });
     }
 
     const nextEstado = ['borrador', 'emitida', 'aprobada', 'anulada'].includes(body.estado) ? body.estado : existing.estado;
@@ -867,8 +894,32 @@ export async function PUT(request) {
       user,
       accion: 'Editar',
       modulo: 'Órdenes de Compra',
-      descripcion: `Editó Orden de Compra ${existing.numero_oc} (${calc.tipo_calculo.toUpperCase()}) — Total $${calc.total.toLocaleString('es-CO')}`,
-      registro_afectado: existing.numero_oc,
+      descripcion: `Editó Orden de Compra ${finalNumeroOc} (${calc.tipo_calculo.toUpperCase()}) — Total $${calc.total.toLocaleString('es-CO')}`,
+      registro_afectado: finalNumeroOc,
+      datos_antes: {
+        numero_oc: existing.numero_oc,
+        proveedor_nombre: existing.proveedor_nombre,
+        proveedor_nit: existing.proveedor_nit,
+        cotizacion_no: existing.cotizacion_no,
+        area_solicitante: existing.area_solicitante,
+        tipo_calculo: existing.tipo_calculo,
+        subtotal: existing.subtotal,
+        iva_total: existing.iva_total,
+        total: existing.total,
+        estado: existing.estado,
+      },
+      datos_despues: {
+        numero_oc: finalNumeroOc,
+        proveedor_nombre: proveedorNombre.toUpperCase(),
+        proveedor_nit: String(body.proveedor_nit || '').trim(),
+        cotizacion_no: String(body.cotizacion_no || '').trim(),
+        area_solicitante: String(body.area_solicitante || '').trim(),
+        tipo_calculo: calc.tipo_calculo,
+        subtotal: calc.subtotal,
+        iva_total: calc.iva_total,
+        total: calc.total,
+        estado,
+      },
       request,
     });
 
@@ -881,7 +932,7 @@ export async function PUT(request) {
 
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -897,11 +948,12 @@ export async function DELETE(request) {
     const id = parseInt(searchParams.get('id'), 10);
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
 
-    const prev = db.prepare('SELECT id, numero_oc, proveedor_nombre, total, creado_por FROM ordenes_compra WHERE id = ?').get(id);
+    const prev = db.prepare('SELECT id, numero_oc, proveedor_nombre, total, estado, creado_por FROM ordenes_compra WHERE id = ?').get(id);
     if (!prev) return NextResponse.json({ error: 'Orden no encontrada' }, { status: 404 });
 
-    if (parseInt(user.rol_id, 10) !== 1 && prev.creado_por !== user.id) {
-      return NextResponse.json({ error: 'Solo el Administrador o quien creó la orden puede eliminarla' }, { status: 403 });
+    const canDeleteAny = hasActionPermission(user, 'ordenes_compra', 'eliminar', db);
+    if (!canDeleteAny && prev.creado_por !== user.id) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permisos para eliminar Órdenes de Compra de otros usuarios' }, { status: 403 });
     }
 
     db.prepare('DELETE FROM ordenes_compra WHERE id = ?').run(id);

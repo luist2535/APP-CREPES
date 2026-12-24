@@ -66,7 +66,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -74,7 +74,7 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'ordenes_compra', db)) {
+    if (!hasPermission(user, 'ordenes_compra', db) || !hasActionPermission(user, 'ordenes_compra', 'gestionar_proveedores', db)) {
       return NextResponse.json({ error: 'No tienes permisos para crear proveedores' }, { status: 403 });
     }
 
@@ -118,6 +118,14 @@ export async function POST(request) {
       modulo: 'Órdenes de Compra',
       descripcion: `Registró proveedor "${nombre}" (NIT: ${nit || 'N/A'})`,
       registro_afectado: `PROV-${res.lastInsertRowid}`,
+      datos_despues: {
+        nombre,
+        nit,
+        telefono: String(body.telefono || '').trim(),
+        direccion: String(body.direccion || '').trim(),
+        forma_pago: String(body.forma_pago || '').trim(),
+        tipo_calculo: body.tipo_calculo === 'aiu' ? 'aiu' : 'normal',
+      },
       request,
     });
 
@@ -130,7 +138,7 @@ export async function POST(request) {
 
 export async function PUT(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
     const { logAudit } = require('@/lib/audit');
 
@@ -138,7 +146,7 @@ export async function PUT(request) {
     if (!user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
     const db = getDb();
-    if (!hasPermission(user, 'ordenes_compra', db)) {
+    if (!hasPermission(user, 'ordenes_compra', db) || !hasActionPermission(user, 'ordenes_compra', 'gestionar_proveedores', db)) {
       return NextResponse.json({ error: 'No tienes permisos para editar proveedores' }, { status: 403 });
     }
 
@@ -148,6 +156,8 @@ export async function PUT(request) {
     if (!id || !nombre) {
       return NextResponse.json({ error: 'ID y nombre del proveedor son obligatorios' }, { status: 400 });
     }
+
+    const prevProv = db.prepare('SELECT nombre, nit, telefono, direccion, email, forma_pago, tipo_calculo FROM proveedores_oc WHERE id = ?').get(id);
 
     const nit = String(body.nit || '').trim();
     const nitLimpio = cleanNitBase(nit);
@@ -186,6 +196,16 @@ export async function PUT(request) {
       modulo: 'Órdenes de Compra',
       descripcion: `Actualizó datos del proveedor "${nombre}"`,
       registro_afectado: `PROV-${id}`,
+      datos_antes: prevProv || null,
+      datos_despues: {
+        nombre,
+        nit,
+        telefono: String(body.telefono || '').trim(),
+        direccion: String(body.direccion || '').trim(),
+        email: String(body.email || '').trim(),
+        forma_pago: String(body.forma_pago || '').trim(),
+        tipo_calculo: body.tipo_calculo === 'aiu' ? 'aiu' : 'normal',
+      },
       request,
     });
 
@@ -198,24 +218,36 @@ export async function PUT(request) {
 
 export async function DELETE(request) {
   try {
-    const { getUserFromRequest, hasPermission } = require('@/lib/auth');
+    const { getUserFromRequest, hasPermission, hasActionPermission } = require('@/lib/auth');
     const { getDb } = require('@/lib/db');
+    const { logAudit } = require('@/lib/audit');
 
     const user = getUserFromRequest(request);
-    if (!user || parseInt(user.rol_id, 10) !== 1) {
-      return NextResponse.json({ error: 'Solo el Administrador puede eliminar proveedores' }, { status: 403 });
+    if (!user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const db = getDb();
-    if (!hasPermission(user, 'ordenes_compra', db)) {
-      return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
+    if (!hasPermission(user, 'ordenes_compra', db) || !hasActionPermission(user, 'ordenes_compra', 'eliminar', db)) {
+      return NextResponse.json({ error: 'Tu cargo no tiene permisos para eliminar proveedores' }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);
     const id = parseInt(searchParams.get('id'), 10);
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
 
+    const prevProv = db.prepare('SELECT id, nombre, nit, telefono FROM proveedores_oc WHERE id = ?').get(id);
     db.prepare('UPDATE proveedores_oc SET activo = 0 WHERE id = ?').run(id);
+
+    logAudit({
+      user,
+      accion: 'Eliminar',
+      modulo: 'Órdenes de Compra',
+      descripcion: `Desactivó del directorio al proveedor "${prevProv?.nombre || '#' + id}"`,
+      registro_afectado: `PROV-${id}`,
+      datos_antes: prevProv || { id },
+      request,
+    });
     return NextResponse.json({ message: 'Proveedor eliminado del directorio activo' });
   } catch (error) {
     return NextResponse.json({ error: 'Error al eliminar proveedor' }, { status: 500 });

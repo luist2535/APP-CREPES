@@ -160,10 +160,18 @@ const FIELD_LABELS = {
   modulo: 'Permiso/Módulo', permitido: 'Permitido', valor: 'Calificación', area_id: 'Área',
   area: 'Área', area_registro: 'Área registro', tipo_mantenimiento: 'Tipo mantenimiento',
   quien_recibe: 'Quién recibe', cedula: 'Cédula', cedula_recibe: 'Cédula', cargo: 'Cargo', ciudad: 'Ciudad',
-  nombre_entrega: 'Quién entrega', proximo_mantenimiento: 'Próximo mantenimiento',
+  nombre_entrega: 'Quién entrega', cedula_entrega: 'Cédula quien entrega', cantidad_equipos: 'Cantidad equipos',
+  tipo_ubicacion: 'Tipo ubicación', proximo_mantenimiento: 'Próximo mantenimiento',
   ultimo_mantenimiento: 'Último mantenimiento', responsable_id: 'Responsable', categoria_id: 'Categoría',
   motivo_id: 'Motivo bloqueo', fecha: 'Fecha', hora_inicio: 'Hora inicio', hora_fin: 'Hora fin',
-  urgencia: 'Urgencia', titulo: 'Título', sticker: 'Sticker', activo_fijo: 'Activo fijo', referencia: 'Referencia'
+  urgencia: 'Urgencia', titulo: 'Título', sticker: 'Sticker', activo_fijo: 'Activo fijo', referencia: 'Referencia',
+  numero_oc: 'No. Orden (OC)', proveedor_nombre: 'Proveedor', proveedor_nit: 'NIT Proveedor', nit: 'NIT',
+  telefono: 'Teléfono', contacto: 'Contacto', cotizacion_no: 'Cotización No.', forma_pago: 'Forma de pago',
+  moneda: 'Moneda', tipo_calculo: 'Régimen cálculo', subtotal: 'Subtotal', descuento_total: 'Descuento',
+  iva_total: 'IVA Total', total: 'Total (COP)', area_solicitante: 'Área / PDV solicitante',
+  lugar_entrega: 'Lugar de entrega', tipo_evento: 'Tipo de evento', codigo_reserva: 'Código de reserva',
+  notificar_email: 'Correo notificado', override_justificacion: 'Justificación excepción',
+  copiado_desde_rol_id: 'Duplicado desde cargo'
 };
 
 const ID_LOOKUPS = {
