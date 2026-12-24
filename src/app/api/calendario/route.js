@@ -55,7 +55,7 @@ export async function GET(request) {
     if (rolInt === 17) {
       const dbUser = db.prepare('SELECT pdv_id FROM users WHERE id = ?').get(user.id);
       const activePdvId = dbUser ? dbUser.pdv_id : null;
-      query += ' AND e.pdv_id = ? AND e.area_id != 4';
+      query += " AND ((e.pdv_id = ? AND e.area_id != 4) OR e.tipo_evento = 'sala_juntas')";
       params.push(activePdvId);
     } else {
       if (assignedCityId) {
